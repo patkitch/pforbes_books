@@ -36,7 +36,7 @@ def reverse_transaction(request, pk):
     )
     if original.status != "posted":
         raise Http404("Only posted entries can be reversed.")
-    if original.reversed_by_entry_id is not None or original.source == "manual_reversal":
+    if original.reversed_by_entry_id is not None or original.source in ("manual_reversal","category_correction","reviewed_import"):
         raise Http404("This entry has already been reversed or is a reversal.")
     # Reversing the original alone would strand its category correction.
     corrected_lines = [str(x) for x in original.lines.values_list("pk",flat=True)]
@@ -55,7 +55,7 @@ def reverse_transaction(request, pk):
                 locked = JournalEntry.objects.select_for_update().get(pk=pk)
                 if (
                     locked.status != "posted" or locked.reversed_by_entry_id is not None
-                    or locked.source in ("manual_reversal","category_correction")
+                    or locked.source in ("manual_reversal","category_correction","reviewed_import")
                     or JournalEntry.objects.filter(source="category_correction",source_reference__in=[str(x) for x in locked.lines.values_list("pk",flat=True)]).exists()
                 ):
                     return HttpResponseForbidden("This entry is no longer eligible for reversal.")

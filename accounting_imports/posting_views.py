@@ -31,7 +31,7 @@ class MappingForm(forms.Form):
     processor_fee=forms.ModelChoiceField(queryset=Account.objects.none(),required=False)
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
-        active=Account.objects.filter(is_active=True)
+        active=Account.objects.filter(is_active=True,children__isnull=True)
         assets=active.filter(account_type="asset").exclude(pk__in=eligible_import_accounts().values("pk"))
         for k in ("stripe_clearing","woo_clearing"): self.fields[k].queryset=assets
         for k in ("website_revenue","shipping_income"): self.fields[k].queryset=active.filter(account_type__in=INCOME)
@@ -43,7 +43,7 @@ class MappingForm(forms.Form):
 def candidates():
     items=[]
     for r in ImportRow.objects.filter(status=ImportRow.REVIEWED):
-        if not row_posted(r.pk): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
+        if not row_posted(r.pk) and r.review_data.get("classification") in ("expense","income","split","gallery","vendor_credit","owner_contribution","owner_draw","transfer","card_payment") and (r.review_data.get("classification")!="card_payment" or r.bank_payment_matches.filter(undone_at__isnull=True).exists()): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
     for o in WooOrderImport.objects.filter(review_status__in=(WooOrderImport.RECEIPTED,WooOrderImport.PENDING)):
         if eligible_order(o) and not existing("woo:"+str(o.pk)): items.append(("woo:"+str(o.pk),o.order_date,"Woo #"+str(o.source_order_id)+" "+o.customer_name,o.total))
     for p in StripePaymentImport.objects.all():
@@ -90,13 +90,15 @@ def center(request):
                 keys=list(dict.fromkeys(request.POST.getlist("selected")))
                 if not keys or len(keys)>100 or not set(keys)<= {i[0] for i in candidates()}: raise ValidationError("Select 1 to 100 available transactions.")
                 # Preview dependent entries in a rolled-back savepoint. Nothing persists.
+                snapshots=[]
                 with transaction.atomic():
                     for key in sorted(keys,key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3}[k.split(":")[0]]):
                         plan=build(key,cfg,True)
                         plans.append(plan)
+                        snapshots.append(serialize(plan))
                         write(plan,request.user)
                     transaction.set_rollback(True)
-                token=signing.dumps(dict(user=request.user.pk,cfg=cfg,keys=keys,plans=[serialize(p) for p in plans]),salt="import-posting-v1")
+                token=signing.dumps(dict(user=request.user.pk,cfg=cfg,keys=keys,plans=snapshots),salt="import-posting-v1")
                 # Per-preview overrides never change permanent settings.
             elif request.POST.get("action")=="post":
                 if request.POST.get("confirm")!="yes": raise ValidationError("Explicit approval required.")

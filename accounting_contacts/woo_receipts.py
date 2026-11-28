@@ -94,7 +94,7 @@ def stage_woo_order_receipt(order):
         title=f"WooCommerce order #{order_id}",
         receipt_type="sale", date=order_date, amount=amount,
         customer=customer, source="woocommerce", source_reference=reference,
-        notes="Imported order metadata only; no journal entry has been posted.",
+        notes="Internal sales receipt from imported order metadata.",
         woo_snapshot=receipt_snapshot(order),
     )
     receipt.full_clean()

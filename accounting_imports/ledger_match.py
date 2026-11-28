@@ -19,14 +19,15 @@ def eligible(row):
         and not active_stripe_payout(row.pk) and not active_group(row.pk)
         and not has_documents(row)
         and not row.review_data.get("receipt")
-        and row.review_data.get("classification") not in ("split","card_payment","transfer"))
+        and row.review_data.get("classification") not in ("split","card_payment","transfer")
+        and not row.batch.undone_at)
 
 def candidates(row):
     a = bank_account(row)
     used_ids = {d.get("matched_journal") for d in ImportRow.objects.filter(status=ImportRow.POSTED).values_list("review_data",flat=True)}
     qs = JournalEntry.objects.filter(status="posted", reversed_by_entry__isnull=True,
         date__range=(row.transaction_date-timedelta(days=14),row.transaction_date+timedelta(days=14)),
-        lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax"))
+        lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax","sales_tax_sale"))
     result=[]
     for e in qs.distinct().prefetch_related("lines__account"):
         if e.pk in used_ids or hasattr(e,"reverses_entry"):

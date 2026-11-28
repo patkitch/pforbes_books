@@ -142,3 +142,24 @@ class PostingTests(TestCase):
         self.assertEqual(len(entries),3)
         self.assertEqual(entries[-1].lines.get(account=self.bank).debit,95)
         self.assertEqual(sum((l.debit-l.credit for e in entries for l in e.lines.filter(account=self.clear)),Decimal("0")),0)
+
+    def test_pending_woo_preview_creates_receipt_only_on_approval(self):
+        o=WooOrderImport.objects.create(source_order_id=90,order_date=self.day,woo_status="completed",total=100,payment_method="Stripe",payload={
+            "id":90,"date_created":"2026-10-04T12:00:00","date_paid":"2026-10-04T12:00:00","currency":"USD","total":"100.00","payment_method":"stripe",
+            "billing":{"first_name":"New","last_name":"Buyer","email":"new@example.com"},
+            "line_items":[{"name":"Original artwork","quantity":1,"total":"100.00"}],
+            "meta_data":[{"key":"_stripe_fee","value":"3.00"}]})
+        url=reverse("accounting:posting_center")
+        response=self.client.post(url,{"action":"preview","selected":"woo:"+str(o.pk),**self.cfg})
+        self.assertTrue(response.context["token"],response.context.get("error"))
+        self.assertFalse(Receipt.objects.exists())
+        self.assertFalse(Customer.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+        response=self.client.post(url,{"action":"post","token":response.context["token"],"confirm":"yes"})
+        self.assertEqual(len(response.context["result"]),1,response.context.get("error"))
+        self.assertEqual(Receipt.objects.count(),1)
+        self.assertEqual(Customer.objects.count(),1)
+        self.assertEqual(JournalEntry.objects.count(),1)
+        o.refresh_from_db()
+        self.assertEqual(o.review_status,"receipted")
+        self.assertEqual(Receipt.objects.get().journal_entry_id,JournalEntry.objects.get().pk)

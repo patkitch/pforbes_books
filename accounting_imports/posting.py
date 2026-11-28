@@ -299,6 +299,7 @@ def payout_plan(pk,cfg,locked=False):
             if (x.amount,x.fee,x.net)!=(a1.amount,a1.fee,a1.net) or a1.voided_at:
                 fail("Adjustment evidence changed.")
             sources.append(("adjustment",a1.pk,x.net))
+    if not isinstance(m,StripeGroupMatch) and row.amount<=0: fail("Individual payout must be a positive deposit.")
     if sum((n for k,i,n in sources),ZERO)!=row.amount or m.net!=row.amount or m.gross-m.fee!=m.net:
         fail("Payout totals do not balance.")
     for kind,i,n in sources:
