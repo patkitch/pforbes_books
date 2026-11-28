@@ -57,6 +57,6 @@ def payment_warning(row):
     desc=" ".join(row.description.casefold().split())
     if re.search(r"\b(?:capital one|capitalone|cap one|capone)\b",desc):
         return "Capital One — personal account; review for exclusion."
-    if re.search(r"\b(?:payment|pymt|pmt|autopay|transfer|cardpay|ccpay|credit card|online banking payment)\b",desc):
+    if re.search(r"\b(?:payment|pymt|pmt|autopay|transfer|cardpay|ccpay|crcardpmt|crcardpay|credit card|online banking payment)\b",desc):
         return "Possible payment or transfer — use detailed review."
     return ""

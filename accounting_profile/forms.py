@@ -22,11 +22,11 @@ class BusinessProfileForm(forms.ModelForm):
             "entity_type": "Business type",
             "tax_id_type": "Tax identification method",
             "tax_id_last_four": "Tax ID — last four digits only (optional)",
-            "notes": "Business notes / related services",
+            "notes": "Business notes",
         }
         help_texts = {
             "tax_id_last_four": "Do not enter a complete EIN or Social Security number. This is not a secure tax-ID vault or a Plaid application.",
-            "notes": "Describe any related service or booking app; this does not connect or merge another company's books.",
+            "notes": "Optional business information. Do not include passwords or complete tax identifiers.",
         }
 
     def clean_tax_id_last_four(self):

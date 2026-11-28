@@ -32,8 +32,12 @@ def worklist():
         if classify(p)[0]!="Possible direct sale — review required" or p.review_data.get("state")=="excluded" or existing("stripe:"+str(p.pk)): continue
         key="stripe:"+str(p.pk)
         reviewed=p.review_data.get("state")=="reviewed"
-        allowed=reviewed and key in ready
-        rows.append(dict(key=key,day=p.created_utc.date(),label=p.customer_name or p.charge_id,amount=p.gross,status="Reviewed — verify payout before approval" if reviewed else "Review direct sale",allowed=allowed,stripe=p.pk))
+        match=p.payout_matches.filter(undone_at__isnull=True).first()
+        member=p.group_memberships.filter(group__undone_at__isnull=True).first()
+        bank=match.bank_row if match else member.group.bank_row if member else None
+        allowed=reviewed and bool(bank) and key in ready
+        status="Review direct sale" if not reviewed else "Payout matched — review and approve" if bank else "Awaiting payout"
+        rows.append(dict(key=key,day=p.created_utc.date(),label=p.customer_name or p.charge_id,amount=p.gross,status=status,allowed=allowed,stripe=p.pk,group=member.group.payout_id if member else ""))
     for a in StripeAdjustment.objects.filter(voided_at__isnull=True):
         key="adjustment:"+str(a.pk)
         if key in ready: rows.append(dict(key=key,day=a.day,label=a.get_kind_display()+" "+a.balance_id,amount=a.net,status="Review adjustment evidence",allowed=True,adjustment=True))
