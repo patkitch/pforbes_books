@@ -71,6 +71,7 @@ class WooOrderImport(models.Model):
     payload = models.JSONField()
     review_status = models.CharField(max_length=12, choices=REVIEW_STATES, default=PENDING)
     receipt_id = models.PositiveBigIntegerField(null=True, blank=True)
+    tax_review = models.JSONField(default=dict,blank=True)
     imported_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
 

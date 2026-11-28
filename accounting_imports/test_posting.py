@@ -57,6 +57,8 @@ class PostingTests(TestCase):
         c=Customer.objects.create(name="Buyer")
         receipt=Receipt.objects.create(customer=c,title="Sale",source="woocommerce",source_reference="order:88",receipt_type="sale",date=self.day,amount=106)
         o=WooOrderImport.objects.create(source_order_id=88,order_date=self.day,woo_status="completed",total=106,tax_total=6,payment_method="Stripe",review_status="receipted",receipt_id=receipt.pk,payload={"currency":"USD","date_paid":"2026-10-04T12:00:00","payment_method":"stripe"})
+        o.tax_review={"account":self.tax.pk,"jurisdiction":"Kansas","evidence":"Verified order","amount":"6.00","reviewed_by":self.user.pk}
+        o.save(update_fields=["tax_review"])
         r=self.row(103,"Stripe")
         WooPayoutMatch.objects.create(order=o,bank_row=r,processor="Stripe",gross=106,fee=3,net=103,evidence="Verified")
         entries=post_selected(["payout:"+str(r.pk),"woo:"+str(o.pk)],self.cfg,self.user)
@@ -176,6 +178,8 @@ class PostingTests(TestCase):
         customer=Customer.objects.create(name="Buyer")
         receipt=Receipt.objects.create(customer=customer,title="Sale",source="woocommerce",source_reference="order:7366",receipt_type="sale",date=self.day,amount=Decimal("66.22"))
         o=WooOrderImport.objects.create(source_order_id=7366,order_date=self.day,woo_status="completed",total=Decimal("66.22"),tax_total=Decimal("6.22"),payment_method="Stripe",review_status="receipted",receipt_id=receipt.pk,payload={"currency":"USD","date_paid":"2026-10-04T12:00:00","payment_method":"stripe"})
+        o.tax_review={"account":self.tax.pk,"jurisdiction":"Kansas","evidence":"Verified order","amount":"6.22","reviewed_by":self.user.pk}
+        o.save(update_fields=["tax_review"])
         row=self.row(64,"Stripe")
         match=WooPayoutMatch.objects.create(order=o,bank_row=row,processor="Stripe",gross=Decimal("66.22"),fee=Decimal("2.22"),net=64,evidence="Verified")
         e=JournalEntry.objects.create(date=self.day,description="Postcards",source="manual")
@@ -195,3 +199,16 @@ class PostingTests(TestCase):
         self.assertEqual(existing("woo:"+str(o.pk)).pk,e.pk)
         self.assertEqual(ExistingWooSettlement.objects.count(),1)
         self.assertEqual(self.client.post(url,{"action":"undo","confirm":"yes"}).status_code,400)
+
+    def test_taxable_woo_requires_verification(self):
+        from .tax_review import verified_account
+        o=WooOrderImport.objects.create(source_order_id=91,order_date=self.day,woo_status="completed",total=Decimal("106.00"),tax_total=Decimal("6.00"),payload={})
+        with self.assertRaises(ValidationError): verified_account(o)
+        url=reverse("accounting:woo_tax_review",args=[o.pk])
+        data={"account":self.tax.pk,"jurisdiction":"California","evidence":"Order tax line","confirm":"on"}
+        self.assertEqual(self.client.post(url,data).status_code,200)
+        o.refresh_from_db()
+        self.assertFalse(o.tax_review)
+        self.assertEqual(self.client.post(url,{**data,"jurisdiction":"Kansas"}).status_code,302)
+        o.refresh_from_db()
+        self.assertEqual(verified_account(o),self.tax)

@@ -6,7 +6,7 @@ from . import home_views, views, split_views, report_views, report_exports, owne
 
 from .sales_payout_report import sales_payout_report
 
-from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views
+from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views, tax_review
 
 app_name = "accounting"
 urlpatterns = [
@@ -27,6 +27,7 @@ urlpatterns = [
     path("imports/stripe/<int:pk>/review/", stripe_review.review, name="stripe_review"),
     path("imports/stripe/", stripe_imports.inbox, name="stripe_inbox"),
     path("imports/woocommerce/", woo_views.woo_inbox, name="woo_inbox"),
+    path("imports/woocommerce/<int:pk>/tax/", tax_review.review, name="woo_tax_review"),
     path("imports/woocommerce/<int:pk>/payout/", woo_payouts.reconcile, name="woo_payout"),
     path("imports/woocommerce/<int:pk>/", woo_views.woo_detail, name="woo_detail"),
     path("imports/woocommerce/<int:pk>/action/", woo_views.woo_action, name="woo_action"),

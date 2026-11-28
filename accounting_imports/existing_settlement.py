@@ -38,7 +38,8 @@ def candidate_entries(order,match):
         rev=woo_revenue(order,receipt,cfg)
         fee=account(cfg.get("processor_fee"),EXPENSE) if match.fee else None
         ship=account(cfg.get("shipping_income"),INCOME) if order.shipping_total else None
-        tax=account(cfg.get("tax_payable"),("liability",)) if order.tax_total else None
+        from .tax_review import verified_account
+        tax=verified_account(order) if order.tax_total else None
     except ValidationError:
         return []
     expected=defaultdict(lambda:ZERO)

@@ -129,6 +129,7 @@ def woo_revenue(order, receipt, cfg):
 def sale_plan(kind,pk,cfg,locked=False):
     if kind=="woo":
         o=lock(WooOrderImport.objects,locked).get(pk=pk)
+        if existing("woo:"+str(pk)): fail("Sale already accounted for.")
         if not eligible_order(o):
             fail("Order is not an eligible paid USD sale.")
         if o.review_status==WooOrderImport.PENDING:
@@ -142,7 +143,8 @@ def sale_plan(kind,pk,cfg,locked=False):
         day=paid_date(o)
         revenue=woo_revenue(o, r, cfg)
         shipping=account(cfg.get("shipping_income"),INCOME) if ship else None
-        authority=account(cfg.get("tax_payable"),("liability",)) if tax else None
+        from .tax_review import verified_account
+        authority=verified_account(o) if tax else None
         charges=list(StripePaymentImport.objects.filter(Q(woo_order_number=o.source_order_id)|Q(charge_id=o.payment_reference))) if processor=="Stripe" else []
         if any(classify(p)[0]!="WooCommerce linked — no new sale" or classify(p)[1].pk!=o.pk for p in charges) or len(charges)>1:
             fail("Resolve original payment association first.")
@@ -347,7 +349,13 @@ def adjustment_plan(pk,cfg,locked=False):
             r=sale_receipt(o,"woo",o.pk)
             revenue=woo_revenue(o, r, cfg)
             shipping=account(cfg.get("shipping_income"),INCOME) if a.shipping else None
-            tax=account(cfg.get("tax_payable"),("liability",)) if a.tax else None
+            # Refund the original posted tax account, not a newly selected default.
+            tax=None
+            if a.tax:
+                from .tax_review import tax_accounts
+                ids=list(entry.lines.filter(account__in=tax_accounts(),credit__gt=0).values_list("account_id",flat=True)) if entry else []
+                if len(set(ids))!=1: fail("Original tax payable account is ambiguous.")
+                tax=account(ids[0],("liability",))
         else:
             entry=existing("stripe:"+str(p.pk))
             r=sale_receipt(p,"stripe",p.pk)
