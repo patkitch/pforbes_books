@@ -188,6 +188,8 @@ class PostingTests(TestCase):
         line=JournalLine.objects.create(entry=e,account=wrong,credit=60)
         JournalLine.objects.create(entry=e,account=self.tax,credit=Decimal("6.22"))
         post_entry(e.pk,actor=self.user)
+        e.refresh_from_db()
+        line.refresh_from_db()
         create_correction(e,line,self.rev,"Website sale",self.user)
         url=reverse("accounting:woo_payout",args=[o.pk])
         self.assertContains(self.client.get(url),"Postcards")
