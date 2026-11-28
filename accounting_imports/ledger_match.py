@@ -1,0 +1,70 @@
+"""Link an existing posted manual journal without posting again."""
+from datetime import timedelta
+from django.contrib.admin.views.decorators import staff_member_required
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.shortcuts import get_object_or_404, redirect, render
+from accounting.models import JournalEntry, AuditEvent
+from .models import ImportRow
+from .posting import row_posted, bank_account
+from .payment_matching import active_match, has_documents
+from .woo_payouts import active_payout
+from .stripe_payouts import active_stripe_payout
+from .stripe_groups import active_group
+
+def eligible(row):
+    return (row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
+        and not row.batch.undone_at and not row_posted(row.pk)
+        and not active_match(row.pk).exists() and not active_payout(row.pk)
+        and not active_stripe_payout(row.pk) and not active_group(row.pk)
+        and not has_documents(row)
+        and not row.review_data.get("receipt")
+        and row.review_data.get("classification") not in ("split","card_payment","transfer"))
+
+def candidates(row):
+    a = bank_account(row)
+    used_ids = {d.get("matched_journal") for d in ImportRow.objects.filter(status=ImportRow.POSTED).values_list("review_data",flat=True)}
+    qs = JournalEntry.objects.filter(status="posted", reversed_by_entry__isnull=True,
+        date__range=(row.transaction_date-timedelta(days=14),row.transaction_date+timedelta(days=14)),
+        lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax"))
+    result=[]
+    for e in qs.distinct().prefetch_related("lines__account"):
+        if e.pk in used_ids or hasattr(e,"reverses_entry"):
+            continue
+        lines=[l for l in e.lines.all() if l.account_id==a.pk]
+        if len(lines)==1 and lines[0].debit-lines[0].credit==row.amount:
+            if any(l.account.account_type in ("asset","liability") and l.account.number not in ("2007","2010") for l in e.lines.all() if l.account_id!=a.pk):
+                continue
+            result.append(e)
+    return result
+
+@staff_member_required(login_url="/admin/login/")
+@transaction.atomic
+def match_existing(request, pk):
+    row=get_object_or_404(ImportRow.objects.select_for_update(),pk=pk)
+    if not eligible(row):
+        return render(request,"accounting_imports/ledger_match.html",{"row":row,"error":"This source is not eligible for a single existing-entry match."},status=400)
+    error=""
+    try:
+        options=candidates(row)
+        if request.method=="POST":
+            entry_id=int(request.POST.get("entry",""))
+            if request.POST.get("confirm")!="yes":
+                raise ValidationError("Explicit confirmation required.")
+            entry=JournalEntry.objects.select_for_update().get(pk=entry_id)
+            if not eligible(row) or entry.pk not in {e.pk for e in candidates(row)}:
+                raise ValidationError("Entry no longer matches or has already been consumed.")
+            row.review_data={**row.review_data,"matched_journal":entry.pk,"matched_by":request.user.pk}
+            row.status=ImportRow.POSTED
+            row.save(update_fields=["review_data","status"])
+            AuditEvent.objects.create(entry=entry,action="bank_source_matched",actor=request.user,note=f"Matched imported bank row #{row.pk}; no new journal.")
+            return redirect("accounting:import_inbox")
+    except (ValueError,JournalEntry.DoesNotExist,ValidationError) as exc:
+        error="; ".join(exc.messages) if isinstance(exc,ValidationError) else "Select a valid existing journal entry."
+        options=[]
+        if eligible(row):
+            try:
+                options=candidates(row)
+            except ValidationError:
+                pass
+    return render(request,"accounting_imports/ledger_match.html",{"row":row,"options":options,"error":error})

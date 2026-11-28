@@ -139,7 +139,13 @@ def inbox(request):
     from .posting_views import candidates
     post_sources = candidates()
     ready_keys = {key for key,day,label,amount in post_sources}
+    from .merchant_recognition import suggest
+    from .inline_views import quick_allowed
+    from .ledger_match import eligible as match_eligible
     for item in items:
+        item.quick_expense = tab=="review" and quick_allowed(item)
+        item.can_match_existing = tab=="review" and match_eligible(item)
+        item.quick_initial = item.review_data if item.review_data else suggest(item)[0] if item.quick_expense else {}
         item.post_key = next((key for key in ("bank:"+str(item.pk), "payout:"+str(item.pk)) if key in ready_keys), "")
         item.stripe_group_id=groups.get(item.pk)
         item.stripe_payment_id = stripe_payouts.get(item.pk)
@@ -166,6 +172,7 @@ def inbox(request):
         "filter_accounts": accounts.order_by("number"), "filter_statuses": ImportRow.STATUSES,
         "account_filter": account_filter, "status_filter": status_filter,
         "tab": tab, "tabs": tabs, "page": page, "page_query": page_query,
+        "quick_vendors": list(Vendor.objects.filter(is_active=True).order_by("name")), "quick_categories": list(Account.objects.filter(is_active=True,account_type__in=("expense","cogs","other_expense"),children__isnull=True).order_by("number")),
         "search": search, "sale_sources": [x for x in post_sources if x[0].split(":")[0] in ("woo","stripe","adjustment")],
     })
 

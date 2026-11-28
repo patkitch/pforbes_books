@@ -71,3 +71,34 @@ class PostingTests(TestCase):
         r=self.row(7,review={"classification":"vendor_credit","vendor":self.vendor.pk,"category":self.fee.pk})
         e=post_selected(["bank:"+str(r.pk)],self.cfg,self.user)[0]
         self.assertEqual(e.lines.get(account=self.fee).credit,7)
+
+    def test_inline_expense_posts_once(self):
+        r=self.row(-25)
+        url=reverse("accounting:quick_expense",args=[r.pk])
+        data={"action":"post","vendor":self.vendor.pk,"category":self.fee.pk,"memo":"Print supplies"}
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        r.refresh_from_db()
+        self.assertEqual(r.status,"posted")
+        self.assertEqual(JournalEntry.objects.count(),1)
+        self.client.post(url,data)
+        self.assertEqual(JournalEntry.objects.count(),1)
+
+    def test_existing_match_no_duplicate_journal(self):
+        from accounting.models import JournalLine
+        from accounting.services import post_entry
+        e=JournalEntry.objects.create(date=self.day,description="Existing deposit",source="manual")
+        JournalLine.objects.create(entry=e,account=self.bank,debit=64)
+        JournalLine.objects.create(entry=e,account=self.rev,credit=64)
+        post_entry(e.pk,actor=self.user)
+        r=self.row(64,"Existing deposit")
+        url=reverse("accounting:match_existing",args=[r.pk])
+        self.assertContains(self.client.get(url),"Existing deposit")
+        self.assertEqual(self.client.post(url,{"entry":e.pk,"confirm":"yes"}).status_code,302)
+        r.refresh_from_db()
+        self.assertEqual(r.status,"posted")
+        self.assertEqual(r.review_data["matched_journal"],e.pk)
+        self.assertEqual(JournalEntry.objects.count(),1)
+        other=self.row(64,"Another deposit")
+        self.client.post(reverse("accounting:match_existing",args=[other.pk]),{"entry":e.pk,"confirm":"yes"})
+        other.refresh_from_db()
+        self.assertEqual(other.status,"pending")
