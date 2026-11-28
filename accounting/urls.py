@@ -1,7 +1,7 @@
 from django.urls import path
 from accounting_imports import views as import_inbox_views, woo_views, bank_review, payment_matching, woo_payouts, stripe_imports, stripe_review, stripe_payouts
 from accounting_profile import views as business_profile_views, accounting_settings
-from accounting_contacts import views as contact_views
+from accounting_contacts import views as contact_views, quick_views
 from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, reclassify, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
 
 from .sales_payout_report import sales_payout_report
@@ -38,6 +38,7 @@ urlpatterns = [
     path("sales-tax/sales/new/", sales_tax_sales.sale_new, name="sales_tax_sale_new"),
     path("transactions/income/new/", views.income_new, name="income_new"),
     path("transactions/expense/new/", views.expense_new, name="expense_new"),
+    path("contacts/quick/<str:kind>/", quick_views.quick_contact, name="quick_contact"),
     path("vendors/", contact_views.vendors, name="vendors"),
     path("vendors/new/", contact_views.vendor_edit, name="vendor_new"),
     path("vendors/<int:pk>/", contact_views.vendor_detail, name="vendor_detail"),

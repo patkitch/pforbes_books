@@ -1,0 +1,40 @@
+<dialog id="quick-contact-dialog" style="width:min(680px,90vw);max-height:85vh;border:1px solid #aebbc5;border-radius:10px;padding:24px"><div id="quick-contact-content"></div></dialog>
+<script>
+(function(){
+ const dialog=document.getElementById("quick-contact-dialog"), content=document.getElementById("quick-contact-content");
+ let target=null,url="",kind="", opener=null;
+ function showError(message){const p=document.createElement("p");p.setAttribute("role","alert");p.textContent=message;content.prepend(p);}
+ document.addEventListener("click",async function(e){
+   const button=e.target.closest("[data-quick-contact]");
+   if(!button)return;
+   e.preventDefault();
+   opener=button;target=document.querySelector(button.dataset.contactTarget);url=button.dataset.quickContact;kind=button.dataset.contactKind;
+   if(!target)return;
+   content.textContent="Loading contact form…";dialog.showModal();
+   try{const res=await fetch(url,{credentials:"same-origin"});if(!res.ok||res.redirected)throw Error();content.innerHTML=await res.text();}
+   catch{content.textContent="Contact form unavailable. Close this dialog and try again.";}
+ });
+ content.addEventListener("click",e=>{if(e.target.closest("[data-contact-cancel]"))dialog.close();});
+ content.addEventListener("submit",async function(e){
+   const form=e.target.closest("[data-contact-form]");if(!form)return;e.preventDefault();
+   const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
+   try{
+     const res=await fetch(url,{method:"POST",body:new FormData(form),credentials:"same-origin"});
+     if(res.status===422){content.innerHTML=await res.text();return;}
+     if(!res.ok||res.redirected)throw Error();
+     const data=await res.json();
+     // Update every relevant dropdown without replacing any other transaction input.
+     const selects=kind==="vendor"?document.querySelectorAll('select[name="vendor"]'): [target];
+     for(const s of selects){if(!Array.from(s.options).some(o=>o.value===String(data.id)))s.add(new Option(data.name,String(data.id)));}
+     target.value=String(data.id);
+     if(kind==="customer"){
+       for(const [field,value] of Object.entries({customer_name:data.name,customer_email:data.email,billing_address1:data.billing_address1,billing_city:data.billing_city,billing_state:data.billing_state,billing_postal_code:data.billing_postal_code,billing_country:data.billing_country})){
+         const input=document.getElementById("id_"+field);if(input&&value&&!input.value)input.value=value;
+       }
+     }
+     target.dispatchEvent(new Event("change",{bubbles:true}));dialog.close();
+   }catch{showError("Contact could not be saved. Check the form and try again.");submit.disabled=false;}
+ });
+ dialog.addEventListener("close",()=>{content.textContent="";if(opener)opener.focus();});
+})();
+</script>
