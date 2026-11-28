@@ -23,7 +23,7 @@ def suggest(row):
         return {}, ""
     key = merchant_key(row.description)
     matches = []
-    for candidate in ImportRow.objects.filter(status=ImportRow.REVIEWED, amount__lt=0).exclude(pk=row.pk).iterator():
+    for candidate in ImportRow.objects.filter(status__in=(ImportRow.REVIEWED,ImportRow.POSTED), amount__lt=0).exclude(pk=row.pk).iterator():
         saved = candidate.review_data
         if saved.get("classification") == "expense" and saved.get("vendor") and merchant_key(candidate.description) == key:
             matches.append((candidate, saved))

@@ -2,7 +2,7 @@ from django.urls import path
 from accounting_imports import views as import_inbox_views, woo_views, bank_review, payment_matching, woo_payouts, stripe_imports, stripe_review, stripe_payouts
 from accounting_profile import views as business_profile_views, accounting_settings
 from accounting_contacts import views as contact_views
-from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
+from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, reclassify, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
 
 from .sales_payout_report import sales_payout_report
 
@@ -59,6 +59,7 @@ urlpatterns = [
     path("transactions/journal/<int:pk>/edit/", journal_views.journal_edit, name="journal_edit"),
     path("transactions/movement/new/", money_views.movement_new, name="movement_new"),
     path("transactions/movement/<int:pk>/edit/", money_views.movement_edit, name="movement_edit"),
+    path("transactions/<int:pk>/correct/", reclassify.correct, name="transaction_correct"),
     path("transactions/<int:pk>/reverse/", correction_views.reverse_transaction, name="transaction_reverse"),
     path("transactions/owner/new/", owner_views.owner_new, name="owner_new"),
     path("transactions/owner/<int:pk>/edit/", owner_views.owner_edit, name="owner_edit"),

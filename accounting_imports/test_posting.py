@@ -102,3 +102,26 @@ class PostingTests(TestCase):
         self.client.post(reverse("accounting:match_existing",args=[other.pk]),{"entry":e.pk,"confirm":"yes"})
         other.refresh_from_db()
         self.assertEqual(other.status,"pending")
+
+    def test_category_correction_preserves_bank_and_original(self):
+        from accounting.models import JournalLine, AuditEvent
+        from accounting.services import post_entry
+        wrong=Account.objects.create(number="4012",name="Print sales",account_type="income")
+        e=JournalEntry.objects.create(date=self.day,description="Website deposit",source="manual")
+        JournalLine.objects.create(entry=e,account=self.bank,debit=64)
+        line=JournalLine.objects.create(entry=e,account=wrong,credit=64)
+        post_entry(e.pk,actor=self.user)
+        url=reverse("accounting:transaction_correct",args=[e.pk])
+        preview=self.client.post(url,{"action":"preview","line":line.pk,"category":self.rev.pk,"reason":"Website sale"})
+        self.assertTrue(preview.context["token"])
+        self.assertEqual(JournalEntry.objects.count(),1)
+        data={"action":"post","token":preview.context["token"],"confirm":"yes"}
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        correction=JournalEntry.objects.get(source="category_correction")
+        self.assertEqual(correction.lines.get(account=wrong).debit,64)
+        self.assertEqual(correction.lines.get(account=self.rev).credit,64)
+        self.assertFalse(correction.lines.filter(account=self.bank).exists())
+        self.assertEqual(e.lines.get(account=wrong).credit,64)
+        self.assertTrue(AuditEvent.objects.filter(entry=e,action="category_corrected").exists())
+        self.client.post(url,data)
+        self.assertEqual(JournalEntry.objects.count(),2)

@@ -38,6 +38,10 @@ def reverse_transaction(request, pk):
         raise Http404("Only posted entries can be reversed.")
     if original.reversed_by_entry_id is not None or original.source == "manual_reversal":
         raise Http404("This entry has already been reversed or is a reversal.")
+    # Reversing the original alone would strand its category correction.
+    corrected_lines = [str(x) for x in original.lines.values_list("pk",flat=True)]
+    if JournalEntry.objects.filter(source="category_correction",source_reference__in=corrected_lines).exists():
+        return HttpResponseForbidden("This entry has a category correction. Use a reviewed compensating journal; automatic reversal is unavailable.")
     form = ReversalForm(
         request.POST or None,
         initial={"date": max(LEDGER_START, original.date)},
@@ -51,7 +55,8 @@ def reverse_transaction(request, pk):
                 locked = JournalEntry.objects.select_for_update().get(pk=pk)
                 if (
                     locked.status != "posted" or locked.reversed_by_entry_id is not None
-                    or locked.source == "manual_reversal"
+                    or locked.source in ("manual_reversal","category_correction")
+                    or JournalEntry.objects.filter(source="category_correction",source_reference__in=[str(x) for x in locked.lines.values_list("pk",flat=True)]).exists()
                 ):
                     return HttpResponseForbidden("This entry is no longer eligible for reversal.")
                 reversal = JournalEntry.objects.create(
