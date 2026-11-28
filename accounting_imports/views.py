@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.core.paginator import Paginator
 from django.urls import reverse
 from urllib.parse import urlencode
@@ -96,6 +96,9 @@ def inbox(request):
     status_filter = request.GET.get("status_filter", "")
     if account_filter.isdecimal() and len(account_filter) <= 18:
         queryset = queryset.filter(account_id=int(account_filter))
+    search = request.GET.get("search","").strip()[:200]
+    if search:
+        queryset = queryset.filter(Q(description__icontains=search)|Q(review_data__memo__icontains=search))
     tab = request.GET.get("tab", "review")
     if tab not in ("review", "excluded", "posted"):
         tab = "review"
@@ -133,7 +136,11 @@ def inbox(request):
     stripe_payouts = dict(StripePayoutMatch.objects.filter(undone_at__isnull=True, bank_row_id__in=[i.pk for i in items]).values_list('bank_row_id','payment_id'))
     from .models import StripeGroupMatch
     groups=dict(StripeGroupMatch.objects.filter(undone_at__isnull=True,bank_row_id__in=[i.pk for i in items]).values_list('bank_row_id','payout_id'))
+    from .posting_views import candidates
+    post_sources = candidates()
+    ready_keys = {key for key,day,label,amount in post_sources}
     for item in items:
+        item.post_key = next((key for key in ("bank:"+str(item.pk), "payout:"+str(item.pk)) if key in ready_keys), "")
         item.stripe_group_id=groups.get(item.pk)
         item.stripe_payment_id = stripe_payouts.get(item.pk)
         item.payout_order_id = payouts.get(item.pk)
@@ -152,13 +159,14 @@ def inbox(request):
         item.document_count = document_counts[item.pk] + int(bool(item.review_data.get("receipt")))
         item.amount_label = ("−" if item.amount < 0 else "") + f"${abs(item.amount):,.2f}"
     for entry in tabs:
-        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter})
-    page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter})
+        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter, "search": search})
+    page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter, "search": search})
     return render(request, "accounting_imports/inbox.html", {
         "form": form, "result": result, "items": items,
         "filter_accounts": accounts.order_by("number"), "filter_statuses": ImportRow.STATUSES,
         "account_filter": account_filter, "status_filter": status_filter,
         "tab": tab, "tabs": tabs, "page": page, "page_query": page_query,
+        "search": search, "sale_sources": [x for x in post_sources if x[0].split(":")[0] in ("woo","stripe","adjustment")],
     })
 
 

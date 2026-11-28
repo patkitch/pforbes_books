@@ -105,6 +105,20 @@ def sale_receipt(p,kind,pk):
         fail("Create the internal sales receipt with a verified active customer first.")
     return r
 
+def woo_revenue(order, receipt, cfg):
+    # Payment processor alone does not classify a website order as in-person.
+    if "woocommerce in-person payments" in order.payment_method.casefold():
+        types=set(receipt.items.values_list("item_type", flat=True))
+        # Require an unambiguous receipt classification; never guess a mixed sale.
+        if types == {"original"}:
+            number="4011"
+        elif types == {"print"}:
+            number="4012"
+        else:
+            fail("In-person sale needs a receipt with a single artwork type.")
+        return account(Account.objects.filter(number=number).values_list("pk",flat=True).first(),INCOME)
+    return account(cfg.get("website_revenue"),INCOME)
+
 def sale_plan(kind,pk,cfg,locked=False):
     if kind=="woo":
         o=lock(WooOrderImport.objects,locked).get(pk=pk)
@@ -114,7 +128,7 @@ def sale_plan(kind,pk,cfg,locked=False):
         gross,ship,tax=o.total,o.shipping_total,o.tax_total
         processor=processor_for(o)
         day=paid_date(o)
-        revenue=account(cfg.get("website_revenue"),INCOME)
+        revenue=woo_revenue(o, r, cfg)
         shipping=account(cfg.get("shipping_income"),INCOME) if ship else None
         authority=account(cfg.get("tax_payable"),("liability",)) if tax else None
         charges=list(StripePaymentImport.objects.filter(Q(woo_order_number=o.source_order_id)|Q(charge_id=o.payment_reference))) if processor=="Stripe" else []
@@ -291,7 +305,7 @@ def adjustment_plan(pk,cfg,locked=False):
             if not o: fail("Original WooCommerce order missing.")
             entry=existing("woo:"+str(o.pk))
             r=sale_receipt(o,"woo",o.pk)
-            revenue=account(cfg.get("website_revenue"),INCOME)
+            revenue=woo_revenue(o, r, cfg)
             shipping=account(cfg.get("shipping_income"),INCOME) if a.shipping else None
             tax=account(cfg.get("tax_payable"),("liability",)) if a.tax else None
         else:

@@ -72,3 +72,10 @@ class BusinessProfile(models.Model):
 
     def __str__(self):
         return self.display_name
+
+
+class AccountingSettings(models.Model):
+    """Single ledger settings; personal statement balances never enter this model."""
+    working_year = models.PositiveSmallIntegerField(default=2027)
+    accounting_method = models.CharField(max_length=10, default="cash", choices=[("cash","Cash basis"),("accrual","Accrual")])
+    posting_mapping = models.JSONField(default=dict, blank=True)

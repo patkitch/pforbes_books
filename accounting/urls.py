@@ -1,6 +1,6 @@
 from django.urls import path
 from accounting_imports import views as import_inbox_views, woo_views, bank_review, payment_matching, woo_payouts, stripe_imports, stripe_review, stripe_payouts
-from accounting_profile import views as business_profile_views
+from accounting_profile import views as business_profile_views, accounting_settings
 from accounting_contacts import views as contact_views
 from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
 
@@ -11,6 +11,7 @@ from accounting_imports import stripe_groups, stripe_adjustments, posting_views
 app_name = "accounting"
 urlpatterns = [
     path("", home_views.dashboard, name="dashboard"),
+    path("business-profile/accounting-settings/", accounting_settings.settings_view, name="accounting_settings"),
     path("business-profile/", business_profile_views.business_profile, name="business_profile"),
     path("reports/", home_views.reports_index, name="reports_index"),
     path("reports/sales-payouts/", sales_payout_report, name="sales_payout_report"),

@@ -12,6 +12,16 @@ from .posting import build,existing,row_posted,write,EXPENSE,INCOME
 from .stripe_imports import classify
 from .woo_payouts import eligible_order
 
+def default_mapping():
+    from accounting_profile.models import AccountingSettings
+    numbers = {"stripe_clearing":"1030","woo_clearing":"1030","website_revenue":"4014","shipping_income":"4008","tax_payable":"2007","processor_fee":"6047"}
+    by_number = dict(Account.objects.filter(is_active=True, number__in=numbers.values()).values_list("number","pk"))
+    result = {k:by_number.get(n) for k,n in numbers.items()}
+    saved = AccountingSettings.objects.filter(pk=1).first()
+    if saved:
+        result.update(saved.posting_mapping)
+    return result
+
 class MappingForm(forms.Form):
     stripe_clearing=forms.ModelChoiceField(queryset=Account.objects.none(),required=False)
     woo_clearing=forms.ModelChoiceField(queryset=Account.objects.none(),required=False,label="WooPayments clearing")
@@ -51,7 +61,13 @@ def serialize(plan):
 
 @staff_member_required(login_url="/admin/login/")
 def center(request):
-    form=MappingForm(request.POST if request.method=="POST" and request.POST.get("action")=="preview" else None,initial=request.session.get("posting_mapping",{}))
+    initial = default_mapping()
+    preview = request.method=="POST" and request.POST.get("action")=="preview"
+    if preview and request.POST.get("use_defaults")=="yes":
+        mapping_data = initial
+    else:
+        mapping_data = request.POST if preview else None
+    form=MappingForm(mapping_data,initial=initial)
     error=None
     plans=[]
     token=""
@@ -70,7 +86,7 @@ def center(request):
                         write(plan,request.user)
                     transaction.set_rollback(True)
                 token=signing.dumps(dict(user=request.user.pk,cfg=cfg,keys=keys,plans=[serialize(p) for p in plans]),salt="import-posting-v1")
-                request.session["posting_mapping"]=cfg
+                # Per-preview overrides never change permanent settings.
             elif request.POST.get("action")=="post":
                 if request.POST.get("confirm")!="yes": raise ValidationError("Explicit approval required.")
                 data=signing.loads(request.POST.get("token",""),salt="import-posting-v1",max_age=1800)
@@ -83,4 +99,7 @@ def center(request):
         except (ValidationError,IntegrityError,signing.BadSignature) as exc:
             error="; ".join(exc.messages) if isinstance(exc,ValidationError) else "Preview expired, duplicate source, or concurrent update. Nothing posted."
             plans=[];result=[];token=""
+    if request.method=="GET":
+        from django.shortcuts import redirect
+        return redirect("accounting:import_inbox")
     return render(request,"accounting_imports/posting_center.html",dict(form=form,items=candidates(),error=error,plans=plans,token=token,result=result))
