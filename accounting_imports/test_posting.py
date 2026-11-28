@@ -125,3 +125,20 @@ class PostingTests(TestCase):
         self.assertTrue(AuditEvent.objects.filter(entry=e,action="category_corrected").exists())
         self.client.post(url,data)
         self.assertEqual(JournalEntry.objects.count(),2)
+
+    def test_adjusted_group_posts_exact_net(self):
+        from accounting_contacts.models import Receipt
+        from .models import StripePaymentImport,StripeGroupMatch,StripeGroupMember,StripeGroupAdjustment,StripeAdjustment
+        c=Customer.objects.create(name="Buyer")
+        r=Receipt.objects.create(customer=c,title="Sale",source="woocommerce",source_reference="order:89",receipt_type="sale",date=self.day,amount=100)
+        o=WooOrderImport.objects.create(source_order_id=89,order_date=self.day,woo_status="completed",total=100,payment_method="Stripe",review_status="receipted",receipt_id=r.pk,payload={"currency":"USD","date_paid":"2026-10-04T12:00:00","payment_method":"stripe"})
+        p=StripePaymentImport.objects.create(charge_id="ch_adjusted",created_utc=datetime(2026,10,4,12,tzinfo=timezone.utc),gross=100,fee=3,refunded=0,currency="usd",payment_status="Paid",captured=True,payout_id="po_adjusted",woo_order_number=89,imported_by=self.user)
+        bank=self.row(95,"Stripe payout")
+        group=StripeGroupMatch.objects.create(payout_id="po_adjusted",bank_row=bank,gross=100,fee=5,net=95,evidence="Verified",created_by=self.user)
+        StripeGroupMember.objects.create(group=group,payment=p,order=o,gross=100,fee=3,net=97)
+        a=StripeAdjustment.objects.create(balance_id="txn_fee",payout_id="po_adjusted",day=self.day,kind="fee",amount=0,fee=2,net=-2,evidence="Verified",created_by=self.user)
+        StripeGroupAdjustment.objects.create(group=group,adjustment=a,amount=0,fee=2,net=-2)
+        entries=post_selected(["woo:"+str(o.pk),"adjustment:"+str(a.pk),"payout:"+str(bank.pk)],self.cfg,self.user)
+        self.assertEqual(len(entries),3)
+        self.assertEqual(entries[-1].lines.get(account=self.bank).debit,95)
+        self.assertEqual(sum((l.debit-l.credit for e in entries for l in e.lines.filter(account=self.clear)),Decimal("0")),0)

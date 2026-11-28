@@ -181,6 +181,15 @@ class StripeGroupMatch(models.Model):
         ]
 
 
+class StripeGroupAdjustment(models.Model):
+    group = models.ForeignKey(StripeGroupMatch,on_delete=models.PROTECT,related_name="adjustment_members")
+    adjustment = models.ForeignKey("StripeAdjustment",on_delete=models.PROTECT,related_name="settlement_memberships")
+    amount = models.DecimalField(max_digits=14,decimal_places=2)
+    fee = models.DecimalField(max_digits=14,decimal_places=2)
+    net = models.DecimalField(max_digits=14,decimal_places=2)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["group","adjustment"],name="unique_group_adjustment")]
+
 class StripeGroupMember(models.Model):
     group = models.ForeignKey(StripeGroupMatch, on_delete=models.PROTECT, related_name="members")
     payment = models.ForeignKey(StripePaymentImport, on_delete=models.PROTECT, related_name="group_memberships")

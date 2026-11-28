@@ -10,7 +10,7 @@ from django.shortcuts import redirect, render, get_object_or_404
 from django.utils import timezone
 from accounting.import_preview import eligible_import_accounts
 from accounting_contacts.models import Receipt
-from .models import ImportRow, StripePaymentImport, StripePayoutMatch, WooPayoutMatch, StripeGroupMatch, StripeGroupMember, WooOrderImport
+from .models import ImportRow, StripePaymentImport, StripePayoutMatch, WooPayoutMatch, StripeGroupMatch, StripeGroupMember, StripeGroupAdjustment, WooOrderImport
 from .payment_matching import active_match, has_documents
 from .stripe_imports import classify
 from .woo_payouts import eligible_order, metadata_money
@@ -20,11 +20,11 @@ ZERO=Decimal("0.00")
 def active_group(row_id):
     return StripeGroupMatch.objects.filter(bank_row_id=row_id,undone_at__isnull=True).first()
 
-def inspect_group(payments):
+def inspect_group(payments, adjustments=()):
     items=[]
     errors=[]
-    if len(payments)<2:
-        errors.append("At least two imported charges with the same payout ID are required.")
+    if len(payments)<2 and not adjustments:
+        errors.append("At least two imported charges with the same payout ID are required for an ordinary group.")
     seen=set()
     for p in payments:
         label,order=classify(p)
@@ -49,17 +49,15 @@ def inspect_group(payments):
         items.append(dict(payment=p,order=order,customer=order.customer_name if order else p.review_data.get("customer_name") or p.customer_name,net=p.gross-p.fee,reason=reason))
     return items,errors
 
-def candidates(payments,items,errors):
+def candidates(payments,items,errors,adjustments=()):
     if errors or not payments:
         return []
     payout=payments[0].payout_id
-    from .stripe_adjustments import active_adjustments
-    if active_adjustments(payout).exists():
-        return []
     if StripeGroupMatch.objects.filter(payout_id=payout,undone_at__isnull=True).exists() or StripePayoutMatch.objects.filter(payout_id=payout,undone_at__isnull=True).exists():
         return []
-    net=sum((i["net"] for i in items),ZERO)
-    latest=max(p.created_utc.astimezone(ZoneInfo("America/Chicago")).date() for p in payments)
+    net=sum((i["net"] for i in items),ZERO)+sum((a.net for a in adjustments),ZERO)
+    if not net: return []
+    latest=max([p.created_utc.astimezone(ZoneInfo("America/Chicago")).date() for p in payments]+[a.day for a in adjustments])
     accounts=eligible_import_accounts().filter(account_type="asset")
     rows=ImportRow.objects.filter(account_id__in=accounts.values("pk"),status=ImportRow.PENDING,amount=net,
         transaction_date__range=(latest,latest+timedelta(days=14)),batch__undone_at__isnull=True)
@@ -83,15 +81,17 @@ def reconcile(request,payout_id):
         return HttpResponseBadRequest("Unknown payout.")
     # Individual order matching and exclusion lock the same order rows.
     list(WooOrderImport.objects.select_for_update().filter(source_order_id__in=[p.woo_order_number for p in payments if p.woo_order_number]).order_by("pk"))
+    from .stripe_adjustments import active_adjustments
+    adjustments=list(active_adjustments(payout_id).select_for_update().order_by("pk"))
     match=StripeGroupMatch.objects.filter(payout_id=payout_id,undone_at__isnull=True).select_related("bank_row").first()
     if request.method=="POST":
         if request.POST.get("confirm")!="yes":
             return HttpResponseBadRequest("Confirmation required.")
         if request.POST.get("action")=="undo" and match:
             from .posting import row_posted
+            ImportRow.objects.select_for_update().get(pk=match.bank_row_id)
             if row_posted(match.bank_row_id):
                 return HttpResponseBadRequest("Posted payout is locked.")
-            ImportRow.objects.select_for_update().get(pk=match.bank_row_id)
             match.undone_at=timezone.now()
             match.undone_by=request.user
             match.save(update_fields=["undone_at","undone_by"])
@@ -103,15 +103,16 @@ def reconcile(request,payout_id):
         if not raw.isascii() or not raw.isdecimal() or len(raw)>18 or not evidence or len(evidence)>500:
             return HttpResponseBadRequest("Select a deposit and provide evidence.")
         bank=ImportRow.objects.select_for_update().filter(pk=int(raw)).first()
-        items,errors=inspect_group(payments)
-        if not bank or not any(r.pk==bank.pk for r in candidates(payments,items,errors)):
+        items,errors=inspect_group(payments,adjustments)
+        if not bank or not any(r.pk==bank.pk for r in candidates(payments,items,errors,adjustments)):
             return HttpResponseBadRequest("Group or deposit unavailable. Refresh and verify.")
-        gross=sum((p.gross for p in payments),ZERO)
-        fee=sum((p.fee for p in payments),ZERO)
+        gross=sum((p.gross for p in payments),ZERO)+sum((a.amount for a in adjustments),ZERO)
+        fee=sum((p.fee for p in payments),ZERO)+sum((a.fee for a in adjustments),ZERO)
         group=StripeGroupMatch.objects.create(payout_id=payout_id,bank_row=bank,gross=gross,fee=fee,net=bank.amount,evidence=evidence,created_by=request.user)
         StripeGroupMember.objects.bulk_create([StripeGroupMember(group=group,payment=i["payment"],order=i["order"],gross=i["payment"].gross,fee=i["payment"].fee,net=i["net"]) for i in items])
+        StripeGroupAdjustment.objects.bulk_create([StripeGroupAdjustment(group=group,adjustment=a,amount=a.amount,fee=a.fee,net=a.net) for a in adjustments])
         return redirect("accounting:stripe_group",payout_id=payout_id)
-    items,errors=inspect_group(payments)
+    items,errors=inspect_group(payments,adjustments)
     return render(request,"accounting_imports/stripe_group.html",dict(payout_id=payout_id,items=items,errors=errors,match=match,
-        choices=candidates(payments,items,errors),gross=sum((p.gross for p in payments),ZERO),fee=sum((p.fee for p in payments),ZERO),
-        net=sum((i["net"] for i in items),ZERO),history=StripeGroupMatch.objects.filter(payout_id=payout_id).prefetch_related("members").order_by("-created_at")))
+        choices=candidates(payments,items,errors,adjustments),gross=sum((p.gross for p in payments),ZERO)+sum((a.amount for a in adjustments),ZERO),fee=sum((p.fee for p in payments),ZERO)+sum((a.fee for a in adjustments),ZERO),
+        net=sum((i["net"] for i in items),ZERO)+sum((a.net for a in adjustments),ZERO),adjustments=adjustments,history=StripeGroupMatch.objects.filter(payout_id=payout_id).prefetch_related("members").order_by("-created_at")))

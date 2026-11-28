@@ -152,6 +152,9 @@ def inbox(request):
     from django.db.models import Count
     from .models import StripeGroupMatch
     grouped=set(StripePaymentImport.objects.exclude(payout_id="").values("payout_id").annotate(n=Count("pk")).filter(n__gt=1).values_list("payout_id",flat=True))
+    from .models import StripeAdjustment
+    adjusted=set(StripeAdjustment.objects.filter(voided_at__isnull=True).values_list("payout_id",flat=True))
+    grouped.update(adjusted)
     matched_groups=set(StripeGroupMatch.objects.filter(undone_at__isnull=True).values_list("payout_id",flat=True))
     from .posting import existing, row_posted
     direct_rows=dict(StripePayoutMatch.objects.filter(undone_at__isnull=True).values_list("payment_id","bank_row_id"))

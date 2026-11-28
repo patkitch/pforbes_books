@@ -274,7 +274,7 @@ def bank_plan(pk,cfg,locked=False):
 
 def payout_plan(pk,cfg,locked=False):
     row=lock(ImportRow.objects,locked).get(pk=pk)
-    if row.status!=ImportRow.PENDING or row.batch.undone_at or row.amount<=0: fail("Deposit unavailable.")
+    if row.status!=ImportRow.PENDING or row.batch.undone_at or not row.amount: fail("Settlement unavailable.")
     a=bank_account(row)
     if a.account_type!="asset": fail("Payout requires a bank account.")
     matches=[]
@@ -290,12 +290,21 @@ def payout_plan(pk,cfg,locked=False):
         sources=[("stripe",m.payment_id,m.net)]
     else:
         sources=[("woo" if x.order_id else "stripe",x.order_id or x.payment_id,x.net) for x in m.members.all()]
+        adjustments=list(m.adjustment_members.select_related("adjustment"))
+        current=list(active_adjustments(m.payout_id))
+        if {x.adjustment_id for x in adjustments}!={a.pk for a in current}:
+            fail("Adjustment membership changed; verify the settlement again.")
+        for x in adjustments:
+            a1=x.adjustment
+            if (x.amount,x.fee,x.net)!=(a1.amount,a1.fee,a1.net) or a1.voided_at:
+                fail("Adjustment evidence changed.")
+            sources.append(("adjustment",a1.pk,x.net))
     if sum((n for k,i,n in sources),ZERO)!=row.amount or m.net!=row.amount or m.gross-m.fee!=m.net:
         fail("Payout totals do not balance.")
     for kind,i,n in sources:
         entry=existing(kind+":"+str(i))
         if not entry or entry.status!="posted" or entry.reversed_by_entry_id or entry.date>row.transaction_date:
-            fail("Post all constituent sales first.")
+            fail("Post all constituent sales and adjustments first.")
         if sum((l.debit-l.credit for l in entry.lines.filter(account=clear)),ZERO)!=n:
             fail("Sale clearing amount or account differs from payout.")
     plan=Plan("bank:"+str(pk),row.transaction_date,"Processor payout — "+row.description,rows=[row],memo=m.evidence)
@@ -306,6 +315,18 @@ def payout_plan(pk,cfg,locked=False):
 def adjustment_plan(pk,cfg,locked=False):
     a=lock(StripeAdjustment.objects,locked).get(pk=pk)
     if a.voided_at: fail("Adjustment is voided.")
+    if a.amount-a.fee!=a.net or not a.net: fail("Adjustment does not balance.")
+    if a.kind=="refund":
+        from .stripe_adjustments import allocation
+        if not a.payment or min(a.artwork,a.shipping,a.tax)<0 or a.amount!=-(a.artwork+a.shipping+a.tax) or not a.refund_id:
+            fail("Invalid refund allocation.")
+        p=lock(StripePaymentImport.objects,locked).get(pk=a.payment_id)
+        limits=allocation(p)
+        for k,limit in zip(("artwork","shipping","tax"),limits):
+            if sum((getattr(x,k) for x in p.adjustments.filter(voided_at__isnull=True)),ZERO)>limit:
+                fail("Cumulative refund exceeds original sale.")
+    elif a.kind!="fee" or a.amount or a.artwork or a.shipping or a.tax or a.payment_id:
+        fail("Invalid processor fee adjustment.")
     clear=clearing(cfg,"Stripe")
     plan=Plan("adjustment:"+str(pk),a.day,a.get_kind_display()+" "+a.balance_id,memo=a.evidence)
     if a.kind=="refund":
@@ -332,6 +353,10 @@ def adjustment_plan(pk,cfg,locked=False):
                 if not entry.lines.filter(account=acct,credit__gt=0).exists(): fail("Refund account differs from original sale.")
                 plan.line(acct,value)
         plan.customer=r.customer
+        if locked:
+            doc,_=Receipt.objects.get_or_create(source="stripe_refund",source_reference=a.refund_id,
+                defaults={"title":"Customer refund — "+a.refund_id,"receipt_type":"refund","date":a.day,"amount":-a.amount,"customer":r.customer,"notes":a.evidence})
+            plan.receipts.append(doc)
     if a.fee: plan.line(account(cfg.get("processor_fee"),EXPENSE),a.fee)
     plan.line(clear,a.net)
     return plan.check()
