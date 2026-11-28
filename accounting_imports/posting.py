@@ -124,6 +124,11 @@ def sale_plan(kind,pk,cfg,locked=False):
         o=lock(WooOrderImport.objects,locked).get(pk=pk)
         if not eligible_order(o):
             fail("Order is not an eligible paid USD sale.")
+        if o.review_status==WooOrderImport.PENDING:
+            from .woo_orders import create_reviewed_receipt
+            if not locked: fail("Receipt creation requires an approved transactional workflow.")
+            create_reviewed_receipt(o)
+            o.refresh_from_db()
         r=sale_receipt(o,kind,pk)
         gross,ship,tax=o.total,o.shipping_total,o.tax_total
         processor=processor_for(o)
@@ -145,6 +150,12 @@ def sale_plan(kind,pk,cfg,locked=False):
         p=lock(StripePaymentImport.objects,locked).get(pk=pk)
         if classify(p)[0]!="Possible direct sale — review required" or p.review_data.get("state")!="reviewed" or p.currency.upper()!="USD":
             fail("Direct payment is not an eligible reviewed business sale.")
+        if not p.review_data.get("receipt_id"):
+            from .stripe_receipts import create_receipt
+            if not locked: fail("Receipt creation requires an approved transactional workflow.")
+            receipt,_=create_receipt(p)
+            p.review_data={**p.review_data,"receipt_id":receipt.pk}
+            p.save(update_fields=["review_data"])
         r=sale_receipt(p,kind,pk)
         data=p.review_data
         gross,ship,tax=p.gross,money(data.get("shipping")),money(data.get("tax"))

@@ -153,6 +153,10 @@ def inbox(request):
     from .models import StripeGroupMatch
     grouped=set(StripePaymentImport.objects.exclude(payout_id="").values("payout_id").annotate(n=Count("pk")).filter(n__gt=1).values_list("payout_id",flat=True))
     matched_groups=set(StripeGroupMatch.objects.filter(undone_at__isnull=True).values_list("payout_id",flat=True))
+    from .posting import existing, row_posted
+    direct_rows=dict(StripePayoutMatch.objects.filter(undone_at__isnull=True).values_list("payment_id","bank_row_id"))
+    woo_rows=dict(WooPayoutMatch.objects.filter(undone_at__isnull=True).values_list("order_id","bank_row_id"))
+    group_rows=dict(StripeGroupMatch.objects.filter(undone_at__isnull=True).values_list("payout_id","bank_row_id"))
     for p in payments:
         p.is_grouped=p.payout_id in grouped
         p.group_matched=p.payout_id in matched_groups
@@ -167,5 +171,10 @@ def inbox(request):
         p.can_reconcile_direct = p.can_review and p.review_data.get("state") == "reviewed" and bool(p.review_data.get("receipt_id"))
         p.woo_payout_matched = p.review_label == "WooCommerce linked — no new sale" and p.woo_order and woo_matches.get(p.woo_order.pk) == "Stripe"
         p.can_reconcile_woo = p.review_label == "WooCommerce linked — no new sale" and bool(p.woo_order)
+        p.posted_entry=existing("stripe:"+str(p.pk)) or (existing("woo:"+str(p.woo_order.pk)) if p.woo_order else None)
+        if p.posted_entry:
+            p.review_label="Posted — journal #"+str(p.posted_entry.pk)
+        bank_id=group_rows.get(p.payout_id) or direct_rows.get(p.pk) or (woo_rows.get(p.woo_order.pk) if p.woo_order else None)
+        p.payout_posted=bool(bank_id and row_posted(bank_id))
         p.net=p.gross-p.fee
     return render(request,"accounting_imports/stripe_inbox.html",{"form":form,"result":result,"payments":payments})

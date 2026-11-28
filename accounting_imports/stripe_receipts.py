@@ -49,7 +49,7 @@ def create_receipt(payment):
     # Immutable receipt snapshot uses existing receipt display fields. No Woo order is fabricated.
     receipt=Receipt(title=f"Stripe direct sale — {data['artwork']}"[:200],receipt_type="sale",
         date=day,amount=payment.gross,customer=customer,source="stripe_direct",source_reference=payment.charge_id,
-        notes="Internal sales receipt from a reviewed Stripe payment. No journal entry posted.",
+        notes="Internal sales receipt from a reviewed Stripe payment.",
         woo_snapshot={"currency":"USD","total":str(payment.gross),"total_tax":str(tax),"shipping_total":str(shipping),
             "payment_method_title":"Stripe direct payment","date_paid":day.isoformat(),"transaction_id":payment.charge_id,
             "billing":{"first_name":data["customer_name"],"email":email,"address_1":data.get("billing_address1",""),

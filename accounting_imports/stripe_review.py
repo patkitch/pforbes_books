@@ -92,6 +92,8 @@ def review(request, pk):
     payment = get_object_or_404(StripePaymentImport.objects.select_for_update(), pk=pk)
     label, order = classify(payment)
     eligible = label == DIRECT
+    from .posting import existing
+    posted_entry=existing("stripe:"+str(payment.pk))
     current = payment.review_data
     receipt = Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).first()
     receipt_error = ""
@@ -106,7 +108,7 @@ def review(request, pk):
     action = request.POST.get("action") if request.method=="POST" else ""
     form = SaleForm(request.POST if action=="save" else None, payment=payment, initial=initial)
     if request.method=="POST":
-        if receipt:
+        if receipt or posted_entry:
             return HttpResponseBadRequest("Receipt already created. Sale review is locked.")
         if action=="receipt":
             if request.POST.get("confirm")!="yes":
@@ -149,5 +151,7 @@ def review(request, pk):
         if receipt: label="Internal receipt created — not posted"
         elif current.get("state")=="reviewed": label="Direct sale reviewed — not posted"
         elif current.get("state")=="excluded": label="Personal / test — excluded"
-    return render(request,"accounting_imports/stripe_review.html",{"payment":payment,"form":form,"eligible":eligible,
+    if posted_entry:
+        label="Posted — journal #"+str(posted_entry.pk)
+    return render(request,"accounting_imports/stripe_review.html",{"posted_entry":posted_entry,"payment":payment,"form":form,"eligible":eligible,
         "label":label,"review":current,"net":payment.gross-payment.fee,"history":history,"receipt":receipt,"receipt_error":receipt_error,"gross_cents":int(payment.gross*100)})

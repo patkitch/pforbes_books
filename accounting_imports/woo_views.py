@@ -58,9 +58,12 @@ def woo_inbox(request):
             form = WooOrderUploadForm()
     orders = list(WooOrderImport.objects.order_by("-order_date", "-pk")[:200])
     matches = {m.order_id: m for m in WooPayoutMatch.objects.filter(undone_at__isnull=True, order_id__in=[o.pk for o in orders])}
+    from .posting import existing, row_posted
     for order in orders:
+        order.posted_entry=existing("woo:"+str(order.pk))
         order.active_payout = matches.get(order.pk)
         order.payout_eligible = eligible_order(order)
+        order.payout_posted = bool(order.active_payout and row_posted(order.active_payout.bank_row_id))
     return render(request, "accounting_imports/woo_inbox.html", {
         "form": form, "result": result, "fetch_form": fetch_form,
         "connection_ready": configured(), "connection_error": connection_error,
@@ -98,6 +101,8 @@ def woo_action(request, pk):
 @staff_member_required(login_url="/admin/login/")
 def woo_detail(request, pk):
     record = get_object_or_404(WooOrderImport, pk=pk)
+    from .posting import existing
+    posted_entry=existing("woo:"+str(record.pk))
     payload = record.payload or {}
     metadata = {m.get("key"): m.get("value") for m in payload.get("meta_data", [])
                 if isinstance(m, dict) and isinstance(m.get("key"), str)}
@@ -108,7 +113,7 @@ def woo_detail(request, pk):
                 return value
         return None
     return render(request, "accounting_imports/woo_detail.html", {
-        "order": record, "data": payload,
+        "order": record, "data": payload, "posted_entry":posted_entry, "can_approve":eligible_order(record) and not posted_entry,
         "stripe_fee": first("_stripe_fee", "Stripe Fee"),
         "stripe_net": first("_stripe_net", "Stripe Payout"),
     })

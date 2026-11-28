@@ -44,7 +44,7 @@ def candidates():
     items=[]
     for r in ImportRow.objects.filter(status=ImportRow.REVIEWED):
         if not row_posted(r.pk): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
-    for o in WooOrderImport.objects.filter(review_status=WooOrderImport.RECEIPTED):
+    for o in WooOrderImport.objects.filter(review_status__in=(WooOrderImport.RECEIPTED,WooOrderImport.PENDING)):
         if eligible_order(o) and not existing("woo:"+str(o.pk)): items.append(("woo:"+str(o.pk),o.order_date,"Woo #"+str(o.source_order_id)+" "+o.customer_name,o.total))
     for p in StripePaymentImport.objects.all():
         if p.review_data.get("state")=="reviewed" and classify(p)[0]=="Possible direct sale — review required" and not existing("stripe:"+str(p.pk)): items.append(("stripe:"+str(p.pk),p.created_utc.date(),p.customer_name or p.charge_id,p.gross))
@@ -57,7 +57,18 @@ def candidates():
     return sorted(items,key=lambda x:(x[1],x[0]))
 
 def serialize(plan):
-    return dict(key=plan.key,day=plan.day.isoformat(),label=plan.label,memo=plan.memo,vendor=plan.vendor.pk if plan.vendor else None,customer=plan.customer.pk if plan.customer else None,receipts=[r.pk for r in plan.receipts],rows=[r.pk for r in plan.rows],lines=[[a.pk,str(d),str(c)] for a,d,c in plan.lines])
+    # Sales may create a customer and receipt inside the preview savepoint.
+    # Compare their stable identity and details, not rolled-back sequence IDs.
+    customer=plan.customer
+    party=None
+    if customer:
+        party={k:getattr(customer,k) for k in ("name","email","billing_address1","billing_city","billing_state","billing_postal_code","billing_country")}
+    receipts=[]
+    for r in plan.receipts:
+        receipts.append({"source":r.source,"reference":r.source_reference,"title":r.title,"amount":str(r.amount),
+            "date":r.date.isoformat(),"snapshot":r.woo_snapshot,
+            "items":[[i.artwork_title,i.item_type,i.size,i.quantity,str(i.unit_price)] for i in r.items.all()]})
+    return dict(key=plan.key,day=plan.day.isoformat(),label=plan.label,memo=plan.memo,vendor=plan.vendor.pk if plan.vendor else None,customer=party,receipts=receipts,rows=[r.pk for r in plan.rows],lines=[[a.pk,str(d),str(c)] for a,d,c in plan.lines])
 
 @staff_member_required(login_url="/admin/login/")
 def center(request):
