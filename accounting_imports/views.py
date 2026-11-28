@@ -65,8 +65,7 @@ def stage_rows(account, filename, rows, actor=None):
     return batch, added, skipped
 
 
-@staff_member_required(login_url="/admin/login/")
-def inbox(request):
+def bank_upload(request):
     form = ImportPreviewForm(request.POST or None, request.FILES or None)
     result = None
     if request.method == "POST" and form.is_valid():
@@ -89,6 +88,12 @@ def inbox(request):
             )
             result = {"added": added, "skipped": skipped, "summary": getattr(rows, "summary", {}), "cross_account_warning": warning}
             form = ImportPreviewForm()
+    return form, result
+
+
+@staff_member_required(login_url="/admin/login/")
+def inbox(request):
+    form, result = bank_upload(request)
     accounts = Account.objects.filter(pk__in=ImportRow.objects.values("account_id"))
     names = {account.pk: str(account) for account in accounts}
     queryset = ImportRow.objects.select_related("batch")

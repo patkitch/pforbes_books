@@ -133,8 +133,7 @@ class UploadForm(forms.Form):
         return f
 
 
-@staff_member_required(login_url="/admin/login/")
-def inbox(request):
+def stripe_upload(request):
     form = UploadForm(request.POST or None,request.FILES or None)
     result = None
     if request.method=="POST" and form.is_valid():
@@ -145,6 +144,12 @@ def inbox(request):
         else:
             result={"added":added,"skipped":skipped}
             form=UploadForm()
+    return form, result
+
+
+@staff_member_required(login_url="/admin/login/")
+def inbox(request):
+    form, result = stripe_upload(request)
     payments=list(StripePaymentImport.objects.all()[:200])
     from .models import StripePayoutMatch, WooPayoutMatch
     direct_matches = set(StripePayoutMatch.objects.filter(undone_at__isnull=True, payment_id__in=[p.pk for p in payments]).values_list("payment_id", flat=True))

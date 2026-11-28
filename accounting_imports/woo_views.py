@@ -30,8 +30,7 @@ class WooOrderUploadForm(forms.Form):
         return f
 
 
-@staff_member_required(login_url="/admin/login/")
-def woo_inbox(request):
+def woo_upload(request):
     form = WooOrderUploadForm(request.POST or None, request.FILES or None)
     result = None
     fetch_form = WooFetchForm(request.POST or None)
@@ -56,6 +55,12 @@ def woo_inbox(request):
         else:
             result = {"added": added, "skipped": skipped}
             form = WooOrderUploadForm()
+    return form, result, fetch_form, connection_error
+
+
+@staff_member_required(login_url="/admin/login/")
+def woo_inbox(request):
+    form, result, fetch_form, connection_error = woo_upload(request)
     orders = list(WooOrderImport.objects.order_by("-order_date", "-pk")[:200])
     matches = {m.order_id: m for m in WooPayoutMatch.objects.filter(undone_at__isnull=True, order_id__in=[o.pk for o in orders])}
     from .posting import existing, row_posted
