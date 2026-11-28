@@ -22,6 +22,7 @@ urlpatterns = [
     path("imports/preview/", import_preview.preview, name="import_preview"),
     path("imports/batches/", import_inbox_views.batch_history, name="batch_history"),
     path("imports/batches/<int:pk>/undo/", import_inbox_views.undo_batch, name="undo_batch"),
+    path("imports/exclude-selected/", import_inbox_views.exclude_selected, name="exclude_selected"),
     path("imports/inbox/", import_inbox_views.inbox, name="import_inbox"),
     path("imports/stripe/adjustments/", stripe_adjustments.review, name="stripe_adjustments"),
     path("imports/stripe/groups/<str:payout_id>/", stripe_groups.reconcile, name="stripe_group"),

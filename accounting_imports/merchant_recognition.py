@@ -50,3 +50,13 @@ def suggest(row):
             initial.update(classification="expense", category=category.pk)
             return initial, f"Suggested vendor and category from prior reviews: {vendor.name}. Verify before saving."
     return initial, f"Suggested vendor: {vendor.name}. Choose whether this purchase is business or personal; no category was assumed."
+
+
+def payment_warning(row):
+    """Conservative review hints; no automatic classification or exclusion."""
+    desc=" ".join(row.description.casefold().split())
+    if re.search(r"\b(?:capital one|capitalone|cap one|capone)\b",desc):
+        return "Capital One — personal account; review for exclusion."
+    if re.search(r"\b(?:payment|pymt|pmt|autopay|transfer|cardpay|ccpay|credit card|online banking payment)\b",desc):
+        return "Possible payment or transfer — use detailed review."
+    return ""

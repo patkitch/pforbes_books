@@ -14,7 +14,8 @@ from .ledger_match import eligible
 from accounting_contacts.models import Vendor
 
 def quick_allowed(row):
-    return (row.amount<0 and eligible(row) and row.review_data.get("classification") in (None,"expense","deferred")
+    from .merchant_recognition import payment_warning
+    return (row.amount<0 and not payment_warning(row) and eligible(row) and row.review_data.get("classification") in (None,"expense","deferred")
         and not any(x in row.description.casefold() for x in ("stripe","woopayments","payment","transfer","pymt","autopay")))
 
 @require_POST
@@ -54,4 +55,6 @@ def quick_expense(request,pk):
     url=reverse("accounting:import_inbox")+"?tab=review"
     if account_filter.isdecimal() and len(account_filter)<=18:
         url+="&account_filter="+account_filter
-    return redirect(url)
+    from urllib.parse import urlencode
+    filters={k:request.POST.get(k,"")[:200] for k in ("search","date_from","date_to","status_filter") if request.POST.get(k)}
+    return redirect(url+("&"+urlencode(filters) if filters else ""))

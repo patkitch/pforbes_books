@@ -104,6 +104,16 @@ def inbox(request):
     search = request.GET.get("search","").strip()[:200]
     if search:
         queryset = queryset.filter(Q(description__icontains=search)|Q(review_data__memo__icontains=search))
+    from django.utils.dateparse import parse_date
+    date_from=request.GET.get("date_from","")[:10]
+    date_to=request.GET.get("date_to","")[:10]
+    try:
+        start=parse_date(date_from) if date_from else None
+        end=parse_date(date_to) if date_to else None
+    except ValueError:
+        start=end=None
+    if start: queryset=queryset.filter(transaction_date__gte=start)
+    if end: queryset=queryset.filter(transaction_date__lte=end)
     tab = request.GET.get("tab", "review")
     if tab not in ("review", "excluded", "posted", "sales"):
         tab = "review"
@@ -149,13 +159,15 @@ def inbox(request):
     from .posting_views import candidates
     post_sources = candidates()
     ready_keys = {key for key,day,label,amount in post_sources}
-    from .merchant_recognition import suggest
+    from .merchant_recognition import suggest,payment_warning
     from .inline_views import quick_allowed
     from .ledger_match import eligible as match_eligible
     for item in items:
+        item.payment_warning=payment_warning(item)
+        item.can_exclude=exclusion_allowed(item)
         item.quick_expense = tab=="review" and quick_allowed(item)
         item.can_match_existing = tab=="review" and match_eligible(item)
-        item.quick_initial = item.review_data if item.review_data else suggest(item)[0] if item.quick_expense else {}
+        item.quick_initial,item.suggestion = (item.review_data,"") if item.review_data else suggest(item) if item.quick_expense else ({}, "")
         item.post_key = next((key for key in ("bank:"+str(item.pk), "payout:"+str(item.pk)) if key in ready_keys), "")
         item.stripe_group_id=groups.get(item.pk)
         item.stripe_payment_id = stripe_payouts.get(item.pk)
@@ -175,15 +187,15 @@ def inbox(request):
         item.document_count = document_counts[item.pk] + int(bool(item.review_data.get("receipt")))
         item.amount_label = ("−" if item.amount < 0 else "") + f"${abs(item.amount):,.2f}"
     for entry in tabs:
-        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter if entry["key"]!="sales" else "", "search": search if entry["key"]!="sales" else ""})
-    page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter, "search": search})
+        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter if entry["key"]!="sales" else "", "search": search if entry["key"]!="sales" else "", "date_from":date_from,"date_to":date_to})
+    page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter, "search": search,"date_from":date_from,"date_to":date_to})
     return render(request, "accounting_imports/inbox.html", {
         "form": form, "result": result, "items": items,
         "filter_accounts": accounts.order_by("number"), "filter_statuses": ImportRow.STATUSES,
         "account_filter": account_filter, "status_filter": status_filter,
         "tab": tab, "tabs": tabs, "page": page, "page_query": page_query,
         "quick_vendors": list(Vendor.objects.filter(is_active=True).order_by("name")), "quick_categories": list(Account.objects.filter(is_active=True,account_type__in=("expense","cogs","other_expense"),children__isnull=True).order_by("number")),
-        "sales_worklist":sales,
+        "sales_worklist":[x for x in sales if (not start or x["day"]>=start) and (not end or x["day"]<=end)], "date_from":date_from,"date_to":date_to,
         "search": search, "sale_sources": [x for x in post_sources if x[0].split(":")[0] in ("woo","stripe","adjustment")],
     })
 
@@ -255,3 +267,33 @@ def undo_batch(request, pk):
         "batch": batch, "rows": rows, "allowed": allowed,
         "account": Account.objects.filter(pk=batch.account_id).first(),
     })
+
+
+def exclusion_allowed(row):
+    from .posting import row_posted
+    from .stripe_groups import active_group
+    from .payment_matching import has_documents
+    return (row.status==ImportRow.PENDING and not row.batch.undone_at
+        and not row.review_data and not row_posted(row.pk)
+        and not active_match(row.pk).exists() and not active_payout(row.pk)
+        and not active_stripe_payout(row.pk) and not active_group(row.pk)
+        and not has_documents(row))
+
+@require_POST
+@staff_member_required(login_url="/admin/login/")
+@transaction.atomic
+def exclude_selected(request):
+    from django.contrib import messages
+    raw=list(dict.fromkeys(request.POST.getlist("exclude_ids")))
+    if request.POST.get("confirm")!="yes" or not 1<=len(raw)<=100 or any(not x.isascii() or not x.isdecimal() or len(x)>18 for x in raw):
+        return HttpResponseBadRequest("Select up to 100 personal transactions and explicitly confirm exclusion.")
+    rows=list(ImportRow.objects.select_for_update().filter(pk__in=[int(x) for x in raw]).order_by("pk"))
+    if len(rows)!=len(raw) or not all(exclusion_allowed(row) for row in rows):
+        return HttpResponseBadRequest("One or more rows are no longer eligible. Nothing excluded.")
+    for row in rows:
+        row.status=ImportRow.EXCLUDED
+        row.review_data={"excluded_by":request.user.pk,"excluded_at":timezone.now().isoformat(),"reason":"Confirmed personal transaction — batch exclusion"}
+        row.save(update_fields=["status","review_data"])
+    messages.success(request,f"Excluded {len(rows)} personal transactions. Nothing posted.")
+    filters={k:request.POST.get(k,"")[:200] for k in ("account_filter","search","date_from","date_to","status_filter") if request.POST.get(k)}
+    return redirect(reverse("accounting:import_inbox")+"?"+urlencode({"tab":"review",**filters}))
