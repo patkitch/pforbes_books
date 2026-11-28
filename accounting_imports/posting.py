@@ -132,6 +132,11 @@ def sale_plan(kind,pk,cfg,locked=False):
         if existing("woo:"+str(pk)): fail("Sale already accounted for.")
         if not eligible_order(o):
             fail("Order is not an eligible paid USD sale.")
+        match=o.payout_matches.filter(undone_at__isnull=True).first()
+        if match:
+            from .existing_settlement import candidate_entries
+            if candidate_entries(o,match):
+                fail("A matching existing ledger entry was found. Open the WooCommerce payout and link the existing journal instead of posting again.")
         if o.review_status==WooOrderImport.PENDING:
             from .woo_orders import create_reviewed_receipt
             if not locked: fail("Receipt creation requires an approved transactional workflow.")
@@ -173,6 +178,10 @@ def sale_plan(kind,pk,cfg,locked=False):
         revenue=account(data.get("revenue"),INCOME)
         shipping=account(data.get("shipping_account"),INCOME) if ship else None
         authority=account(data.get("tax_account"),("liability",)) if tax else None
+        if tax:
+            from .tax_review import jurisdiction_matches
+            if not jurisdiction_matches(authority,data.get("jurisdiction","")):
+                fail("Verify the direct sale tax jurisdiction and payable account.")
         processor="Stripe"
         day=p.created_utc.astimezone(ZoneInfo("America/Chicago")).date()
         fee=p.fee
@@ -361,7 +370,12 @@ def adjustment_plan(pk,cfg,locked=False):
             r=sale_receipt(p,"stripe",p.pk)
             revenue=account(p.review_data.get("revenue"),INCOME)
             shipping=account(p.review_data.get("shipping_account"),INCOME) if a.shipping else None
-            tax=account(p.review_data.get("tax_account"),("liability",)) if a.tax else None
+            tax=None
+            if a.tax:
+                from .tax_review import tax_accounts
+                ids=list(entry.lines.filter(account__in=tax_accounts(),credit__gt=0).values_list("account_id",flat=True)) if entry else []
+                if len(set(ids))!=1: fail("Original tax payable account is ambiguous.")
+                tax=account(ids[0],("liability",))
         if not entry or entry.status!="posted" or entry.reversed_by_entry_id or entry.date>a.day: fail("Post original sale first.")
         if not entry.lines.filter(account=clear,debit__gt=0).exists(): fail("Original clearing account differs.")
         for acct,value in ((revenue,a.artwork),(shipping,a.shipping),(tax,a.tax)):

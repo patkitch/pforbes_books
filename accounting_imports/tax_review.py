@@ -14,6 +14,15 @@ from .models import WooOrderImport
 def tax_accounts():
     return Account.objects.filter(is_active=True,account_type="liability",children__isnull=True).exclude(pk__in=eligible_import_accounts().values("pk")).filter(number__in=("2007","2010"))
 
+def jurisdiction_matches(account,jurisdiction):
+    import re
+    if not account: return False
+    j=jurisdiction.strip().casefold()
+    states={"2007":r"\b(?:kansas|ks)\b","2010":r"\b(?:missouri|mo)\b"}
+    if account.number not in states: return False
+    j=re.sub(r"\bkansas city\b","",j)
+    return bool(re.search(states[account.number],j)) and not any(re.search(pattern,j) for number,pattern in states.items() if number!=account.number)
+
 class TaxReviewForm(forms.Form):
     jurisdiction=forms.CharField(max_length=160,label="Verified tax jurisdiction")
     account=forms.ModelChoiceField(queryset=Account.objects.none(),label="Sales tax payable account")
@@ -26,8 +35,8 @@ class TaxReviewForm(forms.Form):
         d=super().clean()
         a=d.get("account")
         j=d.get("jurisdiction","").casefold()
-        if a and a.number=="2007" and not ("kansas" in j or j=="ks"):
-            self.add_error("jurisdiction","Kansas payable requires a verified Kansas jurisdiction.")
+        if a and not jurisdiction_matches(a,j):
+            self.add_error("jurisdiction","Enter the verified state (Kansas or Missouri) matching the payable account.")
         return d
 
 def verified_account(order):
@@ -39,8 +48,8 @@ def verified_account(order):
         amount_matches=False
     if not a or not d.get("jurisdiction") or not d.get("evidence") or not amount_matches or not d.get("reviewed_by"):
         raise ValidationError("Verify the sales tax jurisdiction and payable account on WooCommerce order #"+str(order.source_order_id)+" before posting.")
-    if a.number=="2007" and not ("kansas" in d["jurisdiction"].casefold() or d["jurisdiction"].casefold()=="ks"):
-        raise ValidationError("Kansas payable requires verified Kansas jurisdiction.")
+    if not jurisdiction_matches(a,d["jurisdiction"]):
+        raise ValidationError("Verified state does not match the sales tax payable account.")
     return a
 
 @staff_member_required(login_url="/admin/login/")

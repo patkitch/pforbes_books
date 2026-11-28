@@ -59,6 +59,7 @@ def reverse_transaction(request, pk):
                 if (
                     locked.status != "posted" or locked.reversed_by_entry_id is not None
                     or locked.source in ("manual_reversal","category_correction","reviewed_import")
+                    or ImportRow.objects.filter(status="posted",review_data__matched_journal=locked.pk).exists()
                     or JournalEntry.objects.filter(source="category_correction",source_reference__in=[str(x) for x in locked.lines.values_list("pk",flat=True)]).exists()
                 ):
                     return HttpResponseForbidden("This entry is no longer eligible for reversal.")

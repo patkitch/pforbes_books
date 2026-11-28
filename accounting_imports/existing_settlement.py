@@ -27,6 +27,9 @@ def candidate_entries(order,match):
     row=match.bank_row
     if not eligible_order(order) or match.undone_at or row.status!=ImportRow.PENDING or row.batch.undone_at or existing("woo:"+str(order.pk)) or existing("bank:"+str(row.pk)):
         return []
+    if order.stripe_group_memberships.filter(group__undone_at__isnull=True).exists(): return []
+    from .models import StripePayoutMatch,StripeGroupMatch
+    if StripePayoutMatch.objects.filter(bank_row=row,undone_at__isnull=True).exists() or StripeGroupMatch.objects.filter(bank_row=row,undone_at__isnull=True).exists(): return []
     if match.gross!=order.total or match.net!=row.amount or match.gross-match.fee!=match.net or match.net<=0 or match.fee<0:
         return []
     receipt=Receipt.objects.filter(pk=order.receipt_id,source="woocommerce",source_reference="order:"+str(order.source_order_id)).first()
@@ -76,7 +79,8 @@ def associate(order,match,entry_id,actor):
     if order.review_status==WooOrderImport.PENDING:
         create_reviewed_receipt(order)
         order.refresh_from_db()
-    receipt=Receipt.objects.select_for_update().get(pk=order.receipt_id,source="woocommerce",source_reference="order:"+str(order.source_order_id))
+    receipt=Receipt.objects.select_for_update().filter(pk=order.receipt_id,source="woocommerce",source_reference="order:"+str(order.source_order_id)).first()
+    if not receipt: raise ValidationError("Verified order receipt is unavailable.")
     if receipt.amount!=order.total or not receipt.customer or not receipt.customer.is_active or receipt.journal_entry_id not in (None,entry.pk):
         raise ValidationError("Receipt or customer conflict.")
     party=TransactionParty.objects.filter(journal_entry_id=entry.pk).first()

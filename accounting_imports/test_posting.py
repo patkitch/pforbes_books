@@ -191,6 +191,7 @@ class PostingTests(TestCase):
         create_correction(e,line,self.rev,"Website sale",self.user)
         url=reverse("accounting:woo_payout",args=[o.pk])
         self.assertContains(self.client.get(url),"Postcards")
+        with self.assertRaises(ValidationError): post_selected(["woo:"+str(o.pk)],self.cfg,self.user)
         self.assertEqual(self.client.post(url,{"action":"existing","entry":e.pk,"confirm":"yes"}).status_code,302)
         self.assertEqual(JournalEntry.objects.count(),2)
         row.refresh_from_db();receipt.refresh_from_db()
@@ -212,3 +213,11 @@ class PostingTests(TestCase):
         self.assertEqual(self.client.post(url,{**data,"jurisdiction":"Kansas"}).status_code,302)
         o.refresh_from_db()
         self.assertEqual(verified_account(o),self.tax)
+
+    def test_jurisdiction_disambiguation(self):
+        from .tax_review import jurisdiction_matches
+        mo=Account.objects.create(number="2010",name="Missouri payable",account_type="liability")
+        self.assertFalse(jurisdiction_matches(self.tax,"Kansas City, Missouri"))
+        self.assertTrue(jurisdiction_matches(mo,"Kansas City, Missouri"))
+        self.assertTrue(jurisdiction_matches(self.tax,"Overland Park, Kansas"))
+        self.assertFalse(jurisdiction_matches(mo,"California"))

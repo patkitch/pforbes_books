@@ -51,7 +51,8 @@ class SaleForm(forms.Form):
         income = Account.objects.filter(is_active=True, account_type="income")
         self.fields["revenue"].queryset = income
         self.fields["shipping_account"].queryset = income
-        self.fields["tax_account"].queryset = Account.objects.filter(is_active=True, account_type="liability")
+        from .tax_review import tax_accounts
+        self.fields["tax_account"].queryset = tax_accounts()
 
     def clean(self):
         data = super().clean()
@@ -75,6 +76,10 @@ class SaleForm(forms.Form):
                 self.add_error("shipping_account","Select the shipping income account.")
             if tax and (not data.get("tax_account") or not data.get("jurisdiction")):
                 self.add_error("tax","Select the tax payable account and jurisdiction.")
+            elif tax:
+                from .tax_review import jurisdiction_matches
+                if not jurisdiction_matches(data["tax_account"],data["jurisdiction"]):
+                    self.add_error("jurisdiction","Enter the verified state matching the payable account.")
         return data
 
 
