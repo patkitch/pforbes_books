@@ -13,6 +13,11 @@ def quick_contact(request, kind):
         raise Http404
     model,form_class=(Customer,CustomerForm) if kind=="customer" else (Vendor,VendorForm)
     form=form_class(request.POST if request.method=="POST" else None,initial={"is_active":True})
+    if kind=="vendor":
+        from django import forms
+        from accounting.models import Account
+        accounts=Account.objects.filter(is_active=True,children__isnull=True,account_type__in=("expense","cogs","other_expense")).order_by("number")
+        form.fields["default_account_number"]=forms.ChoiceField(required=False,label="Default expense account",choices=[("","No suggestion")]+[(a.number,str(a)) for a in accounts],help_text="Suggestion only; never posts automatically.")
     if request.method=="POST" and form.is_valid():
         name=form.cleaned_data["name"].strip()
         email=form.cleaned_data.get("email","").strip()

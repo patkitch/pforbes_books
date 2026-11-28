@@ -106,8 +106,17 @@ def transaction_list(request):
         journal_entry_id__in=[entry.pk for entry in entries]
     ).only("pk", "title", "journal_entry_id", "attachment"):
         receipt_map[receipt.journal_entry_id].append(receipt)
+    line_to_entry={str(line.pk):entry.pk for entry in entries for line in entry.lines.all()}
+    corrections=defaultdict(list)
+    for correction in JournalEntry.objects.filter(source="category_correction",status="posted",source_reference__in=list(line_to_entry)).order_by("pk"):
+        corrections[line_to_entry[correction.source_reference]].append(correction)
+    from accounting_imports.models import ImportRow
+    matched_ids={d.get("matched_journal") for d in ImportRow.objects.filter(status="posted").values_list("review_data",flat=True)}
     for entry in entries:
         entry.linked_receipts = receipt_map[entry.pk]
+        entry.category_corrections=corrections[entry.pk]
+        entry.source_matched=entry.pk in matched_ids
+        entry.can_correct=entry.status=="posted" and not entry.reversed_by_entry_id and entry.source not in ("manual_reversal","category_correction") and any(l.account.account_type in ("income","other_income","expense","cogs","other_expense") and str(l.pk) not in {c.source_reference for c in entry.category_corrections} for l in entry.lines.all())
     return render(request, "accounting/transaction_list.html", {"entries": entries})
 
 
