@@ -106,11 +106,22 @@ def reconcile(request, pk):
         if request.POST.get("confirm") != "yes":
             return HttpResponseBadRequest("Explicit confirmation is required.")
         action = request.POST.get("action")
+        if action == "existing" and match:
+            from .existing_settlement import associate
+            from django.core.exceptions import ValidationError
+            from django.db import IntegrityError
+            from accounting.models import JournalEntry
+            try:
+                with transaction.atomic():
+                    associate(order,match,int(request.POST.get("entry","")),request.user)
+            except (ValidationError,ValueError,JournalEntry.DoesNotExist,IntegrityError) as exc:
+                return HttpResponseBadRequest("; ".join(exc.messages) if isinstance(exc,ValidationError) else "Existing journal unavailable or already linked.")
+            return redirect("accounting:woo_payout",pk=pk)
         if action == "undo" and match:
             from .posting import row_posted
+            ImportRow.objects.select_for_update().get(pk=match.bank_row_id)
             if row_posted(match.bank_row_id):
                 return HttpResponseBadRequest("Posted payout is locked.")
-            ImportRow.objects.select_for_update().get(pk=match.bank_row_id)
             match.undone_at = timezone.now()
             match.undone_by = request.user
             match.save(update_fields=["undone_at", "undone_by"])
@@ -129,8 +140,14 @@ def reconcile(request, pk):
         WooPayoutMatch.objects.create(order=order, bank_row=bank, processor=processor_for(order),
             gross=order.total, fee=order.total-bank.amount, net=bank.amount, evidence=evidence, created_by=request.user)
         return redirect("accounting:woo_payout", pk=pk)
+    from .existing_settlement import candidate_entries
+    from .posting import row_posted
+    from .models import ExistingWooSettlement
+    linked=ExistingWooSettlement.objects.filter(order=order).first()
+    posted=bool(match and row_posted(match.bank_row_id))
+    existing_choices=candidate_entries(order,match) if match and not posted else []
     matched_account = Account.objects.filter(pk=match.bank_row.account_id).first() if match else None
-    return render(request, "accounting_imports/woo_payout.html", {"order":order, "match":match,
+    return render(request, "accounting_imports/woo_payout.html", {"order":order, "match":match, "linked":linked, "posted":posted, "existing_choices":existing_choices,
         "matched_account":matched_account, "choices":candidates(order), "processor":processor_for(order), "paid":paid_date(order),
         "eligible":eligible_order(order), "artwork":order.total-order.shipping_total-order.tax_total,
         "history":order.payout_matches.order_by("-created_at")})

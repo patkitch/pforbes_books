@@ -39,6 +39,9 @@ def reverse_transaction(request, pk):
     if original.reversed_by_entry_id is not None or original.source in ("manual_reversal","category_correction","reviewed_import"):
         raise Http404("This entry has already been reversed or is a reversal.")
     # Reversing the original alone would strand its category correction.
+    from accounting_imports.models import ImportRow
+    if ImportRow.objects.filter(status="posted",review_data__matched_journal=original.pk).exists():
+        return HttpResponseForbidden("This journal is linked to an imported transaction; use a controlled source correction.")
     corrected_lines = [str(x) for x in original.lines.values_list("pk",flat=True)]
     if JournalEntry.objects.filter(source="category_correction",source_reference__in=corrected_lines).exists():
         return HttpResponseForbidden("This entry has a category correction. Use a reviewed compensating journal; automatic reversal is unavailable.")

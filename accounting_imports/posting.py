@@ -47,7 +47,14 @@ def bank_account(row):
     return account(row.account_id,("asset","liability"))
 
 def existing(key):
-    return JournalEntry.objects.filter(source=SOURCE,source_reference=key).first()
+    entry=JournalEntry.objects.filter(source=SOURCE,source_reference=key).first()
+    if entry: return entry
+    from .models import ExistingWooSettlement
+    kind,_,identifier=key.partition(":")
+    if identifier.isdecimal() and kind in ("woo","bank"):
+        link=ExistingWooSettlement.objects.filter(**{"order_id" if kind=="woo" else "bank_row_id":int(identifier)}).first()
+        if link: return JournalEntry.objects.filter(pk=link.journal_entry_id).first()
+    return None
 
 def row_posted(pk):
     return existing("bank:"+str(pk)) is not None or ImportRow.objects.filter(pk=pk,status="posted").exists()

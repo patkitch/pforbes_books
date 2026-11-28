@@ -221,3 +221,12 @@ class StripeAdjustment(models.Model):
     voided_at = models.DateTimeField(null=True, blank=True)
     voided_by = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.PROTECT, related_name="voided_stripe_adjustments")
     void_reason = models.CharField(max_length=500, blank=True)
+
+
+class ExistingWooSettlement(models.Model):
+    order = models.OneToOneField(WooOrderImport,on_delete=models.PROTECT,related_name="existing_settlement")
+    payout = models.OneToOneField(WooPayoutMatch,on_delete=models.PROTECT,related_name="existing_settlement")
+    bank_row = models.OneToOneField(ImportRow,on_delete=models.PROTECT,related_name="existing_woo_settlement")
+    journal_entry_id = models.PositiveBigIntegerField(unique=True)
+    created_by = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)

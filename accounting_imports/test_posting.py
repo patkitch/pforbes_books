@@ -163,3 +163,35 @@ class PostingTests(TestCase):
         o.refresh_from_db()
         self.assertEqual(o.review_status,"receipted")
         self.assertEqual(Receipt.objects.get().journal_entry_id,JournalEntry.objects.get().pk)
+
+    def test_existing_woo_settlement_with_category_correction(self):
+        from accounting.models import JournalLine
+        from accounting.services import post_entry
+        from accounting_profile.models import AccountingSettings
+        from accounting.reclassify import create_correction
+        from .models import ExistingWooSettlement
+        from .posting import existing
+        AccountingSettings.objects.create(pk=1,posting_mapping=self.cfg)
+        wrong=Account.objects.create(number="4012",name="Print Sales",account_type="income")
+        customer=Customer.objects.create(name="Buyer")
+        receipt=Receipt.objects.create(customer=customer,title="Sale",source="woocommerce",source_reference="order:7366",receipt_type="sale",date=self.day,amount=Decimal("66.22"))
+        o=WooOrderImport.objects.create(source_order_id=7366,order_date=self.day,woo_status="completed",total=Decimal("66.22"),tax_total=Decimal("6.22"),payment_method="Stripe",review_status="receipted",receipt_id=receipt.pk,payload={"currency":"USD","date_paid":"2026-10-04T12:00:00","payment_method":"stripe"})
+        row=self.row(64,"Stripe")
+        match=WooPayoutMatch.objects.create(order=o,bank_row=row,processor="Stripe",gross=Decimal("66.22"),fee=Decimal("2.22"),net=64,evidence="Verified")
+        e=JournalEntry.objects.create(date=self.day,description="Postcards",source="manual")
+        JournalLine.objects.create(entry=e,account=self.bank,debit=64)
+        JournalLine.objects.create(entry=e,account=self.fee,debit=Decimal("2.22"))
+        line=JournalLine.objects.create(entry=e,account=wrong,credit=60)
+        JournalLine.objects.create(entry=e,account=self.tax,credit=Decimal("6.22"))
+        post_entry(e.pk,actor=self.user)
+        create_correction(e,line,self.rev,"Website sale",self.user)
+        url=reverse("accounting:woo_payout",args=[o.pk])
+        self.assertContains(self.client.get(url),"Postcards")
+        self.assertEqual(self.client.post(url,{"action":"existing","entry":e.pk,"confirm":"yes"}).status_code,302)
+        self.assertEqual(JournalEntry.objects.count(),2)
+        row.refresh_from_db();receipt.refresh_from_db()
+        self.assertEqual(row.status,"posted")
+        self.assertEqual(receipt.journal_entry_id,e.pk)
+        self.assertEqual(existing("woo:"+str(o.pk)).pk,e.pk)
+        self.assertEqual(ExistingWooSettlement.objects.count(),1)
+        self.assertEqual(self.client.post(url,{"action":"undo","confirm":"yes"}).status_code,400)
