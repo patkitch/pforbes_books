@@ -56,7 +56,9 @@ def manual_transactions(request):
 @staff_member_required(login_url="/admin/login/")
 def connections(request):
     from accounting.import_preview import ImportPreviewForm
-    from accounting_imports.views import bank_upload
+    from accounting_imports import bank_preview
+    from django.core import signing
+    from django.core.exceptions import ValidationError
     from accounting_imports.stripe_imports import UploadForm,stripe_upload
     from accounting_imports.woo_views import WooFetchForm,woo_upload
     from accounting_imports.woo_client import configured
@@ -67,14 +69,22 @@ def connections(request):
     result=None
     error=None
     source=""
+    preview=None
     if request.method=="POST":
         source=request.POST.get("source","")
         if source=="bank":
-            bank_form,result=bank_upload(request)
+            if request.POST.get("action")=="confirm":
+                try: result=bank_preview.confirm(request)
+                except (ValidationError,ValueError,signing.BadSignature) as exc: error="Import not completed: "+str(exc)
+            else:
+                bank_form=ImportPreviewForm(request.POST,request.FILES)
+                if bank_form.is_valid():
+                    try: preview=bank_preview.preview(request,bank_form)
+                    except ValueError as exc: bank_form.add_error("file",str(exc))
         elif source=="stripe":
             stripe_form,result=stripe_upload(request)
         elif source=="woocommerce":
             _,result,woo_form,error=woo_upload(request)
         else:
             return HttpResponseBadRequest("Choose an import source.")
-    return render(request,"accounting/connections.html",dict(bank_form=bank_form,stripe_form=stripe_form,woo_form=woo_form,connection_ready=configured(),result=result,error=error,source=source))
+    return render(request,"accounting/connections.html",dict(bank_form=bank_form,stripe_form=stripe_form,woo_form=woo_form,connection_ready=configured(),result=result,error=error,source=source,preview=preview))

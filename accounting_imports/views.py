@@ -105,13 +105,16 @@ def inbox(request):
     if search:
         queryset = queryset.filter(Q(description__icontains=search)|Q(review_data__memo__icontains=search))
     tab = request.GET.get("tab", "review")
-    if tab not in ("review", "excluded", "posted"):
+    if tab not in ("review", "excluded", "posted", "sales"):
         tab = "review"
     if request.method == "POST":
         tab = "review"
     counts = dict(queryset.values("status").annotate(total=Count("pk")).values_list("status", "total"))
+    from .sales_worklist import worklist
+    sales=worklist()
     tabs = [
         {"key": "review", "label": "To Review", "count": counts.get("pending", 0) + counts.get("reviewed", 0)},
+        {"key":"sales","label":"Sales & Payouts","count":len(sales)},
         {"key": "excluded", "label": "Excluded", "count": counts.get("excluded", 0)},
         {"key": "posted", "label": "Posted", "count": counts.get("posted", 0)},
     ]
@@ -119,6 +122,8 @@ def inbox(request):
         queryset = queryset.filter(status__in=(ImportRow.PENDING, ImportRow.REVIEWED))
         if status_filter in (ImportRow.PENDING, ImportRow.REVIEWED):
             queryset = queryset.filter(status=status_filter)
+    elif tab == "sales":
+        queryset=queryset.none()
     elif tab == "excluded":
         queryset = queryset.filter(status=ImportRow.EXCLUDED)
         status_filter = ""
@@ -170,7 +175,7 @@ def inbox(request):
         item.document_count = document_counts[item.pk] + int(bool(item.review_data.get("receipt")))
         item.amount_label = ("−" if item.amount < 0 else "") + f"${abs(item.amount):,.2f}"
     for entry in tabs:
-        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter, "search": search})
+        entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter if entry["key"]!="sales" else "", "search": search if entry["key"]!="sales" else ""})
     page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter, "search": search})
     return render(request, "accounting_imports/inbox.html", {
         "form": form, "result": result, "items": items,
@@ -178,6 +183,7 @@ def inbox(request):
         "account_filter": account_filter, "status_filter": status_filter,
         "tab": tab, "tabs": tabs, "page": page, "page_query": page_query,
         "quick_vendors": list(Vendor.objects.filter(is_active=True).order_by("name")), "quick_categories": list(Account.objects.filter(is_active=True,account_type__in=("expense","cogs","other_expense"),children__isnull=True).order_by("number")),
+        "sales_worklist":sales,
         "search": search, "sale_sources": [x for x in post_sources if x[0].split(":")[0] in ("woo","stripe","adjustment")],
     })
 

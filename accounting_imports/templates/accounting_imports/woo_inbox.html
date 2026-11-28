@@ -10,6 +10,6 @@
 {% if order.review_status == "excluded" %}<button name="action" value="restore">Restore</button>
 {% else %}{% if not order.active_payout %}<button name="action" value="exclude">Exclude</button>{% endif %}
 {% if order.woo_status == "processing" or order.woo_status == "completed" %}<button name="action" value="receipt">Create internal receipt</button>{% endif %}{% endif %}
-</form>{% endif %}{% if order.tax_total and not order.posted_entry %}<a href="{% url 'accounting:woo_tax_review' order.pk %}">{% if order.tax_review.reviewed_by %}Tax verified{% else %}Verify sales tax{% endif %}</a>{% endif %}{% if order.payout_eligible and not order.posted_entry %}<form action="{% url 'accounting:posting_center' %}" method="post">{% csrf_token %}<input type="hidden" name="action" value="preview"><input type="hidden" name="use_defaults" value="yes"><input type="hidden" name="selected" value="woo:{{ order.pk }}"><button>Preview sale posting</button></form>{% endif %}</td></tr>
+</form>{% endif %}{% if order.tax_total and not order.posted_entry %}<a href="{% url 'accounting:woo_tax_review' order.pk %}">{% if order.tax_review.reviewed_by %}Tax verified{% else %}Verify sales tax{% endif %}</a>{% endif %}{% if order.payout_eligible and not order.posted_entry %}<a href="{% url 'accounting:import_inbox' %}?tab=sales">Review in Sales &amp; Payouts</a>{% endif %}</td></tr>
 {% empty %}<tr><td colspan="8">No orders staged yet.</td></tr>{% endfor %}</tbody></table></div></section>
 </main></div></body></html>
