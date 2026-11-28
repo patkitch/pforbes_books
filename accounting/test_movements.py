@@ -140,5 +140,8 @@ class ManualCoreMovementTests(TestCase):
     def test_register_has_movement_and_reversal_links(self):
         entry = self.make("transfer", self.savings, self.checking)
         resp = self.client.get(reverse("accounting:transaction_list"))
-        self.assertContains(resp, "Transfer / card payment / refund")
+        self.assertContains(resp, reverse("accounting:manual_transactions"))
+        manual = self.client.get(reverse("accounting:manual_transactions"))
+        self.assertContains(manual, "Transfer / card payment / refund")
+        self.assertContains(manual, reverse("accounting:movement_new"))
         self.assertContains(resp, reverse("accounting:transaction_reverse", args=[entry.pk]))

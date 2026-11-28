@@ -78,4 +78,8 @@ class AdvancedManualJournalTests(TestCase):
         self.assertFalse(JournalEntry.objects.exists())
 
     def test_general_journal_link(self):
-        self.assertContains(self.client.get(reverse("accounting:transaction_list")), "General journal")
+        ledger = self.client.get(reverse("accounting:transaction_list"))
+        self.assertContains(ledger, reverse("accounting:manual_transactions"))
+        manual = self.client.get(reverse("accounting:manual_transactions"))
+        self.assertContains(manual, "General journal")
+        self.assertContains(manual, reverse("accounting:journal_new"))

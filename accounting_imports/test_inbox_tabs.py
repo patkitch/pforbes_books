@@ -37,7 +37,7 @@ class InboxTabTests(TestCase):
         response = self.client.get(self.url)
         self.assertEqual({r.pk for r in response.context["items"]},
                          {self.reviewed.pk, self.pending.pk, self.deposit.pk})
-        self.assertEqual([t["count"] for t in response.context["tabs"]], [3, 1, 0])
+        self.assertEqual({t["key"]:t["count"] for t in response.context["tabs"]}, {"review":3,"sales":0,"excluded":1,"posted":0})
         self.assertContains(response, "Test printer")
         self.assertContains(response, "5004")
         self.assertContains(response, "−$20.00")
@@ -53,7 +53,7 @@ class InboxTabTests(TestCase):
     def test_account_and_review_status_filters(self):
         response = self.client.get(self.url, {"account_filter": self.card.pk, "status_filter": "reviewed"})
         self.assertEqual([r.pk for r in response.context["items"]], [self.reviewed.pk])
-        self.assertEqual([t["count"] for t in response.context["tabs"]], [2, 1, 0])
+        self.assertEqual({t["key"]:t["count"] for t in response.context["tabs"]}, {"review":2,"sales":0,"excluded":1,"posted":0})
 
     def test_exclude_and_restore_moves_between_tabs(self):
         url = reverse("accounting:import_status", args=[self.pending.pk])
