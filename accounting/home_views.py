@@ -47,3 +47,12 @@ def dashboard(request):
 @staff_member_required(login_url="/admin/login/")
 def reports_index(request):
     return render(request, "accounting/reports_index.html")
+
+
+@staff_member_required(login_url="/admin/login/")
+def manual_transactions(request):
+    return render(request,"accounting/manual_transactions.html")
+
+@staff_member_required(login_url="/admin/login/")
+def connections(request):
+    return render(request,"accounting/connections.html")

@@ -115,4 +115,6 @@ def center(request):
     if request.method=="GET":
         from django.shortcuts import redirect
         return redirect("accounting:import_inbox")
-    return render(request,"accounting_imports/posting_center.html",dict(form=form,items=candidates(),error=error,plans=plans,token=token,result=result))
+    if preview and not form.is_valid() and not error:
+        error="Invalid account mapping. Review Accounting Settings before retrying."
+    return render(request,"accounting_imports/posting_center.html",dict(form=form,error=error,plans=plans,token=token,result=result))

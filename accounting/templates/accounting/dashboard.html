@@ -10,17 +10,6 @@
 <div class="card"><div class="label">Net profit · Year to Date</div><div class="value">&#36;{{ net_profit|floatformat:2 }}</div></div>
 </section>
 <p class="muted" style="font-size:13px">Posted entries only. Cash/bank is a provisional 10xx account grouping; credit-card liabilities and other assets are excluded.</p>
-<h2>Quick Actions</h2><section class="actions">
-<a class="action strong" href="{% url 'accounting:income_new' %}">+ Record Income</a>
-<a class="action strong" href="{% url 'accounting:expense_new' %}">+ Record Expense</a>
-<a class="action strong" href="{% url 'accounting:import_inbox' %}">Bank Transactions</a>
-<a class="action" href="{% url 'accounting:transaction_list' %}">General Ledger</a>
-<a class="action" href="{% url 'accounting:reports_index' %}">Reports</a>
-<a class="action" href="{% url 'accounting:customers' %}">Customers</a>
-<a class="action" href="{% url 'accounting:vendors' %}">Vendors</a>
-<a class="action" href="{% url 'accounting:receipts' %}">Receipts</a>
-<a class="action" href="{% url 'accounting:journal_new' %}">General Journal</a>
-</section>
-<h2>Other Transactions</h2><div class="panel"><a href="{% url 'accounting:split_new' %}">Split purchase</a> · <a href="{% url 'accounting:movement_new' %}">Transfer / card payment / refund</a> · <a href="{% url 'accounting:owner_new' %}">Owner contribution</a></div>
+<h2>Quick Actions</h2><section class="actions"><a class="action strong" href="{% url 'accounting:import_inbox' %}">Bank Transactions</a><a class="action" href="{% url 'accounting:manual_transactions' %}">Manual Transactions</a><a class="action" href="{% url 'accounting:connections' %}">Connections &amp; Imports</a><a class="action" href="{% url 'accounting:reports_index' %}">Reports</a></section>
 <h2>Recent Posted Transactions</h2><div class="panel tablewrap"><table><thead><tr><th>Date</th><th>Description</th><th>Payee</th></tr></thead><tbody>{% for entry in recent %}<tr><td>{{ entry.date|date:"M j, Y" }}</td><td>{{ entry.description }}</td><td>{{ entry.payee }}</td></tr>{% empty %}<tr><td colspan="3">No posted transactions yet.</td></tr>{% endfor %}</tbody></table></div>
 </main></div></body></html>

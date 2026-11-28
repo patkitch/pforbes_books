@@ -11,6 +11,8 @@ from accounting_imports import stripe_groups, stripe_adjustments, posting_views,
 app_name = "accounting"
 urlpatterns = [
     path("", home_views.dashboard, name="dashboard"),
+    path("manual/", home_views.manual_transactions, name="manual_transactions"),
+    path("imports/connections/", home_views.connections, name="connections"),
     path("business-profile/accounting-settings/", accounting_settings.settings_view, name="accounting_settings"),
     path("business-profile/", business_profile_views.business_profile, name="business_profile"),
     path("reports/", home_views.reports_index, name="reports_index"),
