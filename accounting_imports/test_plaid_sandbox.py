@@ -142,3 +142,18 @@ class PlaidSandboxTests(TestCase):
         with patch.object(service,"connect") as connect:
             self.assertEqual(self.client.post(url,{"public_token":"public-sandbox-example"},content_type="application/json").status_code,400)
             connect.assert_not_called()
+
+    def test_update_link_reuses_item_and_cursor(self):
+        item=self.connect()
+        item.cursor="saved"
+        item.save(update_fields=["cursor"])
+        with patch.object(api,"call",return_value={"link_token":"link-sandbox-update"}) as call:
+            response=self.client.post(reverse("accounting:plaid_update_link"))
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json()["link_token"],"link-sandbox-update")
+            self.assertEqual(call.call_args.kwargs["access_token"],"access-sandbox-example")
+            self.assertNotIn("products",call.call_args.kwargs)
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"saved")
+        self.assertEqual(PlaidSandboxItem.objects.count(),1)
+        self.assertEqual(self.client.get(reverse("accounting:plaid_update_link")).status_code,405)

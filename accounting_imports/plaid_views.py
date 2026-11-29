@@ -84,3 +84,15 @@ def exchange(request):
         service.connect(token,request.user)
         return JsonResponse({"ok":True})
     except (api.PlaidError,KeyError,ValueError,TypeError,IntegrityError) as exc:return JsonResponse({"error":error_text(exc)},status=400)
+
+
+@never_cache
+@staff_member_required(login_url="/admin/login/")
+@require_POST
+def update_link(request):
+    try:
+        item=PlaidSandboxItem.objects.get(pk=1)
+        token=api.create_update_link(request.user.pk,api.decrypt(item.encrypted_token))
+        return JsonResponse({"link_token":token})
+    except (api.PlaidError,KeyError,TypeError,ObjectDoesNotExist) as exc:
+        return JsonResponse({"error":error_text(exc)},status=400)

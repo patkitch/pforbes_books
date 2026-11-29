@@ -17,6 +17,7 @@ urlpatterns = [
     path("manual/", home_views.manual_transactions, name="manual_transactions"),
     path("imports/plaid/", plaid_views.dashboard, name="plaid_dashboard"),
     path("imports/plaid/link-token/", plaid_views.link_token, name="plaid_link_token"),
+    path("imports/plaid/update-link/", plaid_views.update_link, name="plaid_update_link"),
     path("imports/plaid/exchange/", plaid_views.exchange, name="plaid_exchange"),
     path("imports/connections/", home_views.connections, name="connections"),
     path("business-profile/period-controls/",period_views.periods,name="period_controls"),

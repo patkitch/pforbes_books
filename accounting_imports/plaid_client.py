@@ -69,3 +69,8 @@ def call(path,**payload):
 
 def create_link(user_id):
     return call("/link/token/create",client_name="P. Forbes Books Sandbox",language="en",country_codes=["US"],user={"client_user_id":str(user_id)},products=["transactions"],transactions={"days_requested":90})["link_token"]
+
+
+def create_update_link(user_id,access_token):
+    """Reauthorize the existing Sandbox Item without exchanging a new token."""
+    return call("/link/token/create",client_name="P. Forbes Books Sandbox",language="en",country_codes=["US"],user={"client_user_id":str(user_id)},access_token=access_token)["link_token"]

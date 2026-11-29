@@ -15,7 +15,7 @@ def stage_test_transaction(*,account_id,external_id,day,description,amount,actor
     # Deliberately restrict this rehearsal adapter to isolated CI/test settings.
     from django.conf import settings
     db=settings.DATABASES["default"]
-    if db["ENGINE"]!="django.db.backends.sqlite3" or db["NAME"]!=":memory:":
+    if db["ENGINE"]!="django.db.backends.sqlite3" or not (db["NAME"]==":memory:" or db["NAME"]=="file:memorydb_default?mode=memory&cache=shared"):
         raise PlaidError("Staging rehearsal is available only in isolated automated tests.")
     account=eligible_import_accounts().filter(pk=account_id,children__isnull=True).first()
     if not account:raise PlaidError("Invalid financial account.")
