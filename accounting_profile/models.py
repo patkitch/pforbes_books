@@ -79,3 +79,25 @@ class AccountingSettings(models.Model):
     working_year = models.PositiveSmallIntegerField(default=2027)
     accounting_method = models.CharField(max_length=10, default="cash", choices=[("cash","Cash basis"),("accrual","Accrual")])
     posting_mapping = models.JSONField(default=dict, blank=True)
+
+
+class PeriodControl(models.Model):
+    """Singleton cutoff; changes are recorded separately."""
+    closed_through = models.DateField(null=True,blank=True)
+
+class PeriodControlEvent(models.Model):
+    previous = models.DateField(null=True,blank=True)
+    current = models.DateField(null=True,blank=True)
+    reason = models.TextField()
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class StatementReview(models.Model):
+    """Immutable verification snapshot, not a financial journal."""
+    account_id = models.PositiveBigIntegerField()
+    start = models.DateField()
+    end = models.DateField()
+    snapshot = models.JSONField()
+    evidence = models.TextField()
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)

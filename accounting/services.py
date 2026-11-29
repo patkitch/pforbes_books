@@ -23,7 +23,7 @@ def post_entry(entry_id, *, actor=None):
         raise ValidationError("Only draft entries can be posted.")
     if entry.date < LEDGER_START:
         raise ValidationError("This ledger begins January 1, 2026.")
-    ensure_open_period(entry.date)
+    ensure_open_period(entry.date,lock=True)
     lines = list(entry.lines.select_related("account").order_by("pk"))
     if len(lines) < 2:
         raise ValidationError("A journal entry needs at least two lines.")
