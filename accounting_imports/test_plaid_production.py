@@ -40,3 +40,64 @@ class ProductionIsolationTests(TestCase):
         PlaidProductionItem.objects.create(item_id="production",encrypted_token=api.encrypt("access-production-example"),created_by=user)
         self.assertEqual(PlaidSandboxItem.objects.count(),1)
         self.assertEqual(PlaidProductionItem.objects.count(),1)
+
+
+class ProductionRetrievalTests(ProductionIsolationTests):
+    # Inherit isolation checks so the same configuration guards are exercised
+    # alongside source retrieval.
+    def setUp(self):
+        super().setUp()
+        from accounting.models import Account
+        self.actor=get_user_model().objects.create_user(username="retrieval",is_staff=True)
+        self.ledger=Account.objects.create(number="1002",name="Checking (1234)",account_type="asset")
+    def connect_and_refresh(self):
+        from . import plaid_production_service as service
+        with patch.object(api,"call",return_value={"item_id":"real-test","access_token":"access-production-test"}):
+            item=service.connect("public-production-test",self.actor)
+        data={"item":{"item_id":"real-test","institution_id":"ins-test"},"accounts":[{"account_id":"a","name":"Checking","mask":"1234","type":"depository","subtype":"checking","balances":{"iso_currency_code":"USD"}}]}
+        with patch.object(api,"call",return_value=data):
+            service.refresh_accounts()
+        return item
+    def test_refresh_failure_preserves_item(self):
+        from . import plaid_production_service as service
+        with patch.object(api,"call",return_value={"item_id":"real-test","access_token":"access-production-test"}):
+            item=service.connect("public-production-test",self.actor)
+        with patch.object(api,"call",side_effect=PlaidError("NETWORK")):
+            with self.assertRaises(PlaidError):service.refresh_accounts()
+        self.assertEqual(PlaidProductionItem.objects.count(),1)
+        with self.assertRaises(PlaidError):service.connect("public-production-other",self.actor)
+    def test_map_requires_mask_and_start(self):
+        from . import plaid_production_service as service
+        from datetime import date
+        a=self.connect_and_refresh().accounts.get()
+        with self.assertRaises(PlaidError):service.map_account(a.pk,self.ledger.pk,date(2026,11,1),"9999")
+        service.map_account(a.pk,self.ledger.pk,date(2026,11,1),"1234")
+        a.refresh_from_db()
+        self.assertEqual(a.ledger_account_id,self.ledger.pk)
+        self.assertEqual(a.start_date,date(2026,11,1))
+    def test_sync_isolated_and_idempotent(self):
+        from . import plaid_production_service as service
+        from .models import PlaidProductionTransaction,ImportRow
+        from accounting.models import JournalEntry
+        item=self.connect_and_refresh()
+        row=dict(account_id="a",transaction_id="t",date="2026-11-25",name="Shop",amount=15.25,iso_currency_code="USD",pending=False)
+        page=dict(added=[row],modified=[],removed=[],next_cursor="next",has_more=False)
+        with patch.object(api,"call",return_value=page):
+            service.sync()
+            service.sync()
+        self.assertEqual(PlaidProductionTransaction.objects.count(),1)
+        self.assertFalse(ImportRow.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"next")
+    def test_sync_failure_does_not_advance(self):
+        from . import plaid_production_service as service
+        from .models import PlaidProductionTransaction
+        item=self.connect_and_refresh()
+        good=dict(account_id="a",transaction_id="t",date="2026-11-25",name="Shop",amount=15.25,iso_currency_code="USD",pending=False)
+        bad=dict(good,transaction_id="bad",amount="NaN")
+        with patch.object(api,"call",return_value=dict(added=[good,bad],modified=[],removed=[],next_cursor="next",has_more=False)):
+            with self.assertRaises(PlaidError):service.sync()
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"")
+        self.assertFalse(PlaidProductionTransaction.objects.exists())
