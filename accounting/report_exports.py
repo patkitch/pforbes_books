@@ -173,11 +173,25 @@ def report_download(request, kind, format):
         report = balance_sheet(form.cleaned_data["as_of"]) if form.is_valid() else None
         dates = str(form.cleaned_data["as_of"]) if report else ""
         name = "balance_sheet"
+    elif kind == "trial":
+        from .trial_reporting import trial_balance
+        form=BalanceSheetDate(request.GET if request.GET else default_balance_sheet_date())
+        report=trial_balance(form.cleaned_data["as_of"]) if form.is_valid() else None
+        dates=str(form.cleaned_data["as_of"]) if report else ""
+        name="trial_balance"
     else:
         return HttpResponseBadRequest("Unknown report.")
     if report is None:
         return HttpResponseBadRequest("Invalid report dates.")
-    rows = report_rows(kind, report)
+    if kind=="trial":
+        rows=[("P. Forbes Art",None),("Trial Balance",None),("As of "+dates,None)]
+        for row in report["rows"]:
+            label=str(row["account"])
+            if row["debit"]: rows.append((label+" — Debit",row["debit"]))
+            if row["credit"]: rows.append((label+" — Credit",row["credit"]))
+        rows.extend([("Total debits",report["debits"]),("Total credits",report["credits"]),("Difference",report["difference"])])
+    else:
+        rows = report_rows(kind, report)
     if format == "xlsx":
         content = make_xlsx(rows)
         content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

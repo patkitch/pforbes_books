@@ -100,7 +100,27 @@ def account_status(request, pk):
 def transaction_list(request):
     from .models import JournalEntry
     from accounting_contacts.models import Receipt
-    entries = list(JournalEntry.objects.prefetch_related("lines__account").order_by("-date", "-pk")[:100])
+    from django.core.paginator import Paginator
+    from django.utils.dateparse import parse_date
+    from accounting_contacts.models import TransactionParty
+    query=JournalEntry.objects.all()
+    filters={k:request.GET.get(k,"")[:200] for k in ("start","end","q","account","status","source","journal")}
+    for key,lookup in (("start","date__gte"),("end","date__lte")):
+        try: value=parse_date(filters[key])
+        except ValueError: value=None
+        if value: query=query.filter(**{lookup:value})
+    if filters["q"]:
+        term=filters["q"]
+        parties=TransactionParty.objects.filter(Q(customer__name__icontains=term)|Q(vendor__name__icontains=term)).values_list("journal_entry_id",flat=True)
+        query=query.filter(Q(description__icontains=term)|Q(payee__icontains=term)|Q(memo__icontains=term)|Q(pk__in=parties))
+    if filters["account"].isascii() and filters["account"].isdecimal() and len(filters["account"])<=18:
+        query=query.filter(lines__account_id=int(filters["account"]))
+    if filters["journal"].isascii() and filters["journal"].isdecimal() and len(filters["journal"])<=18:
+        query=query.filter(pk=int(filters["journal"]))
+    if filters["status"] in ("draft","posted","reversed"): query=query.filter(status=filters["status"])
+    if filters["source"]: query=query.filter(source=filters["source"])
+    page=Paginator(query.distinct().prefetch_related("lines__account").order_by("-date","-pk"),50).get_page(request.GET.get("page"))
+    entries=list(page.object_list)
     receipt_map = defaultdict(list)
     for receipt in Receipt.objects.filter(
         journal_entry_id__in=[entry.pk for entry in entries]
@@ -117,7 +137,8 @@ def transaction_list(request):
         entry.category_corrections=corrections[entry.pk]
         entry.source_matched=entry.pk in matched_ids
         entry.can_correct=entry.status=="posted" and not entry.reversed_by_entry_id and entry.source not in ("manual_reversal","category_correction") and any(l.account.account_type in ("income","other_income","expense","cogs","other_expense") and str(l.pk) not in {c.source_reference for c in entry.category_corrections} for l in entry.lines.all())
-    return render(request, "accounting/transaction_list.html", {"entries": entries})
+    from urllib.parse import urlencode
+    return render(request, "accounting/transaction_list.html", {"entries":entries,"page":page,"filters":filters,"page_query":urlencode(filters),"accounts":Account.objects.all(),"sources":JournalEntry.objects.order_by("source").values_list("source",flat=True).distinct()})
 
 
 @staff_member_required(login_url="/admin/login/")
@@ -252,7 +273,19 @@ def account_ledger(request, pk):
         .select_related("entry")
         .order_by("entry__date", "entry_id", "pk")
     )
-    running = Decimal("0.00")
+    from .report_views import ProfitLossDates
+    from .period_controls import LEDGER_START
+    from .reporting import account_balances
+    from datetime import date
+    form=ProfitLossDates(request.GET if request.GET else {"start":LEDGER_START,"end":date.max})
+    if not form.is_valid():
+        return render(request,"accounting/account_ledger.html",{"account":account,"form":form})
+    start,end=form.cleaned_data["start"],form.cleaned_data["end"]
+    opening=Decimal("0.00")
+    if account.account_type in ("asset","liability","equity"):
+        opening=account_balances(end=start-date.resolution).get(account.pk,Decimal("0.00"))*(1 if normal_debit else -1)
+    lines=lines.filter(entry__date__range=(start,end))
+    running=opening
     rows = []
     total_debits = Decimal("0.00")
     total_credits = Decimal("0.00")
@@ -263,6 +296,7 @@ def account_ledger(request, pk):
         rows.append({"line": line, "balance": running})
     return render(request, "accounting/account_ledger.html", {
         "account": account,
+        "form":form,"opening":opening,"start":start,"end":end,
         "rows": rows,
         "total_debits": total_debits,
         "total_credits": total_credits,
