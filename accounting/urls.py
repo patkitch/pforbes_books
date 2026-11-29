@@ -9,10 +9,15 @@ from .sales_payout_report import sales_payout_report
 
 from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views, tax_review
 
+from accounting_imports import plaid_views
+
 app_name = "accounting"
 urlpatterns = [
     path("", home_views.dashboard, name="dashboard"),
     path("manual/", home_views.manual_transactions, name="manual_transactions"),
+    path("imports/plaid/", plaid_views.dashboard, name="plaid_dashboard"),
+    path("imports/plaid/link-token/", plaid_views.link_token, name="plaid_link_token"),
+    path("imports/plaid/exchange/", plaid_views.exchange, name="plaid_exchange"),
     path("imports/connections/", home_views.connections, name="connections"),
     path("business-profile/period-controls/",period_views.periods,name="period_controls"),
     path("reports/statement-verification/<int:pk>/<str:fmt>/",verification_exports.statement_export,name="statement_export"),

@@ -231,3 +231,42 @@ class ExistingWooSettlement(models.Model):
     journal_entry_id = models.PositiveBigIntegerField(unique=True)
     created_by = models.ForeignKey("auth.User",on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class PlaidSandboxItem(models.Model):
+    """Only one simulated connection; never a production Item."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    item_id = models.CharField(max_length=255, unique=True)
+    encrypted_token = models.TextField()
+    cursor = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey("auth.User", on_delete=models.PROTECT)
+    last_sync = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(id=1), name="one_plaid_sandbox_item")]
+
+
+class PlaidSandboxAccount(models.Model):
+    item = models.ForeignKey(PlaidSandboxItem, on_delete=models.CASCADE, related_name="accounts")
+    external_id = models.CharField(max_length=255, unique=True)
+    name = models.CharField(max_length=255)
+    mask = models.CharField(max_length=4, blank=True)
+    kind = models.CharField(max_length=40)
+    subtype = models.CharField(max_length=40, blank=True)
+    currency = models.CharField(max_length=10, blank=True)
+    ledger_account = models.OneToOneField("accounting.Account", on_delete=models.PROTECT, null=True, blank=True)
+
+
+class PlaidSandboxTransaction(models.Model):
+    """Isolated source snapshot; no ImportRow or journal is written."""
+    account = models.ForeignKey(PlaidSandboxAccount, on_delete=models.CASCADE, related_name="transactions")
+    external_id = models.CharField(max_length=255, unique=True)
+    date = models.DateField()
+    description = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=10, blank=True)
+    pending = models.BooleanField(default=False)
+    removed = models.BooleanField(default=False)
+    pending_transaction_id = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)

@@ -101,7 +101,8 @@ def bank_upload(request):
 @staff_member_required(login_url="/admin/login/")
 def inbox(request):
     form, result = bank_upload(request)
-    accounts = Account.objects.filter(pk__in=ImportRow.objects.values("account_id"))
+    from accounting.import_preview import eligible_import_accounts
+    accounts = (eligible_import_accounts() | Account.objects.filter(pk__in=ImportRow.objects.values("account_id"))).distinct().order_by("number")
     names = {account.pk: str(account) for account in accounts}
     queryset = ImportRow.objects.select_related("batch")
     account_filter = request.GET.get("account_filter", "")

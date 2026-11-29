@@ -1,0 +1,71 @@
+from unittest.mock import patch
+from decimal import Decimal
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+from accounting.models import Account,JournalEntry
+from .models import ImportRow,PlaidSandboxItem,PlaidSandboxAccount,PlaidSandboxTransaction
+from . import plaid_client as api,plaid_service as service
+import os
+
+class PlaidSandboxTests(TestCase):
+    def setUp(self):
+        self.env=patch.dict(os.environ,{"PLAID_ENV":"sandbox","PLAID_CLIENT_ID":"test","PLAID_SANDBOX_SECRET":"test","PLAID_TOKEN_ENCRYPTION_KEY":Fernet.generate_key().decode()})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.user=get_user_model().objects.create_user(username="plaidtest",is_staff=True)
+        self.client.force_login(self.user)
+        self.bank=Account.objects.create(number="1002",name="Checking",account_type="asset")
+        self.card=Account.objects.create(number="2003",name="Atmos Visa",account_type="liability")
+        self.accounts=[dict(account_id="a",name="Simulated checking",type="depository",subtype="checking",mask="1234",balances={"iso_currency_code":"USD"})]
+    def connect(self):
+        with patch.object(service,"call",side_effect=[dict(item_id="item-1",access_token="access-sandbox-example"),dict(accounts=self.accounts)]):
+            return service.connect("public-sandbox-example",self.user)
+    def test_production_disabled(self):
+        with patch.dict(os.environ,{"PLAID_ENV":"production"}):
+            self.assertFalse(api.configured())
+            with self.assertRaises(api.PlaidError):api.call("/accounts/get")
+    def test_connection_encrypted_and_single(self):
+        item=self.connect()
+        self.assertNotIn("access-sandbox-example",item.encrypted_token)
+        self.assertEqual(api.decrypt(item.encrypted_token),"access-sandbox-example")
+        with self.assertRaises(api.PlaidError):service.connect("public-sandbox-example",self.user)
+        self.assertFalse(ImportRow.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+    def test_mapping_type_and_dropdown(self):
+        item=self.connect()
+        a=item.accounts.get()
+        with self.assertRaises(api.PlaidError):service.map_account(a.pk,self.card.pk)
+        service.map_account(a.pk,self.bank.pk)
+        a.refresh_from_db()
+        self.assertEqual(a.ledger_account_id,self.bank.pk)
+        self.assertContains(self.client.get(reverse("accounting:plaid_dashboard")),"Atmos Visa")
+        self.assertContains(self.client.get(reverse("accounting:import_inbox")),"Atmos Visa")
+    def test_sync_pagination_retry_and_no_ledger(self):
+        item=self.connect()
+        row=dict(account_id="a",transaction_id="t",date="2026-11-25",name="Example",amount=15.25,iso_currency_code="USD",pending=False)
+        page=dict(added=[row],modified=[],removed=[],next_cursor="next",has_more=True)
+        last=dict(added=[],modified=[dict(row,amount=16)],removed=[],next_cursor="final",has_more=False)
+        with patch.object(service,"call",side_effect=[page,api.PlaidError("TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"),page,last]) as call:
+            service.sync()
+            self.assertEqual(call.call_args_list[2].kwargs["cursor"],"")
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"final")
+        self.assertEqual(PlaidSandboxTransaction.objects.get().amount,Decimal("-16.00"))
+        with patch.object(service,"call",return_value=dict(added=[],modified=[],removed=[{"transaction_id":"t"}],next_cursor="removed",has_more=False)):
+            service.sync()
+        self.assertTrue(PlaidSandboxTransaction.objects.get().removed)
+        self.assertFalse(ImportRow.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+    def test_failed_page_preserves_cursor(self):
+        item=self.connect()
+        with patch.object(service,"call",side_effect=[dict(added=[],modified=[],removed=[],next_cursor="next",has_more=True),api.PlaidError("NETWORK")]):
+            with self.assertRaises(api.PlaidError):service.sync()
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"")
+        self.assertFalse(PlaidSandboxTransaction.objects.exists())
+    def test_staff_and_post_only(self):
+        self.assertEqual(self.client.get(reverse("accounting:plaid_link_token")).status_code,405)
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("accounting:plaid_dashboard")).status_code,302)

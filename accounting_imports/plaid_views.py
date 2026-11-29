@@ -1,0 +1,69 @@
+"""Staff-only Sandbox workflow, never creates accounting entries."""
+import json
+from django.contrib.admin.views.decorators import staff_member_required
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
+from django.http import JsonResponse
+from django.shortcuts import render,redirect
+from django.contrib import messages
+from django.core.exceptions import ObjectDoesNotExist
+from django.db import IntegrityError
+from django.db.models import Max
+from accounting.import_preview import eligible_import_accounts
+from .models import PlaidSandboxItem,PlaidSandboxTransaction,ImportRow
+from . import plaid_client as api,plaid_service as service
+
+def error_text(exc):
+    return str(exc) if isinstance(exc,api.PlaidError) else "Sandbox request could not be completed. No ledger entries were created."
+
+@never_cache
+@staff_member_required(login_url="/admin/login/")
+def dashboard(request):
+    error=None
+    result=None
+    item=PlaidSandboxItem.objects.first()
+    if request.method=="POST":
+        try:
+            if not api.configured():raise api.PlaidError("Sandbox is not configured.")
+            if request.POST.get("confirm")!="yes":raise api.PlaidError("Confirm this Sandbox action.")
+            action=request.POST.get("action")
+            if action=="simulate":
+                if item:raise api.PlaidError("Reuse the existing Sandbox connection.")
+                token=api.call("/sandbox/public_token/create",institution_id="ins_109508",initial_products=["transactions"],options={"transactions":{"days_requested":90}})["public_token"]
+                service.connect(token,request.user)
+            elif action=="map":
+                service.map_account(int(request.POST["account"]),int(request.POST["ledger"]) if request.POST.get("ledger") else None)
+            elif action=="sync":
+                result=service.sync()
+            else:raise api.PlaidError("Unknown Sandbox action.")
+        except (api.PlaidError,ValueError,KeyError,TypeError,ObjectDoesNotExist,IntegrityError) as exc:error=error_text(exc)
+        item=PlaidSandboxItem.objects.first()
+    ledger=list(eligible_import_accounts().filter(children__isnull=True))
+    dates=dict(ImportRow.objects.filter(batch__undone_at__isnull=True).values("account_id").annotate(last=Max("transaction_date")).values_list("account_id","last"))
+    for a in ledger:a.last_csv=dates.get(a.pk)
+    accounts=list(item.accounts.select_related("ledger_account").order_by("name")) if item else []
+    rows=PlaidSandboxTransaction.objects.filter(account__item=item).select_related("account").order_by("-date","-pk")[:50] if item else []
+    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,ready=api.configured(),error=error,result=result))
+
+@never_cache
+@staff_member_required(login_url="/admin/login/")
+@require_POST
+def link_token(request):
+    try:
+        if PlaidSandboxItem.objects.exists():raise api.PlaidError("Reuse the existing Sandbox connection.")
+        token=api.create_link(request.user.pk)
+        request.session["plaid_sandbox_link_started"]=True
+        return JsonResponse({"link_token":token})
+    except (api.PlaidError,KeyError,TypeError) as exc:return JsonResponse({"error":error_text(exc)},status=400)
+
+@never_cache
+@staff_member_required(login_url="/admin/login/")
+@require_POST
+def exchange(request):
+    try:
+        if not request.session.pop("plaid_sandbox_link_started",False):raise api.PlaidError("Start Sandbox Link first.")
+        if len(request.body)>4096:raise ValueError()
+        token=json.loads(request.body)["public_token"]
+        service.connect(token,request.user)
+        return JsonResponse({"ok":True})
+    except (api.PlaidError,KeyError,ValueError,TypeError,IntegrityError) as exc:return JsonResponse({"error":error_text(exc)},status=400)
