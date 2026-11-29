@@ -91,6 +91,19 @@ def account_status(request, pk):
             return render(request, "accounting/account_status_error.html", {
                 "message": "Reactivate the parent account first."
             }, status=400)
+        if account.is_active:
+            from .reporting import account_balances
+            from accounting_imports.posting_views import default_mapping
+            from accounting_imports.models import ImportRow
+            from accounting_contacts.models import Vendor
+            reason=None
+            if account.pk in default_mapping().values():reason="Account is required by a current posting mapping."
+            elif account.number in ("1001","2007","2010","3003","3004","4011","4012","4013","4014","4015","4008"):reason="Account is required by a core accounting workflow."
+            elif account.account_type in ("asset","liability","equity") and account_balances().get(account.pk,0):reason="Resolve the outstanding balance before deactivating."
+            elif account.journal_lines.filter(entry__status="draft").exists():reason="Account has draft journal entries."
+            elif ImportRow.objects.filter(account_id=account.pk,status__in=("pending","reviewed")).exists():reason="Account has unresolved imported transactions."
+            elif Vendor.objects.filter(default_account_number=account.number,is_active=True).exists():reason="Account is a vendor default. Update the vendor first."
+            if reason:return render(request,"accounting/account_status_error.html",{"message":reason},status=400)
         account.is_active = not account.is_active
         account.save(update_fields=["is_active"])
     return redirect(reverse("accounting:chart_of_accounts") + "?inactive=1")

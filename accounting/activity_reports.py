@@ -70,7 +70,8 @@ def activity(kind,start,end,contact=None):
 def activity_view(request,kind):
     if kind not in KINDS:raise Http404()
     year=working_year()
-    form=ActivityForm(request.GET if request.GET else {"start":date(year,1,1),"end":reference_day(year,timezone.localdate())},kind=kind)
+    defaults={"start":date(year,1,1),"end":reference_day(year,timezone.localdate())}
+    form=ActivityForm({**defaults,**request.GET.dict()},kind=kind)
     report=activity(kind,**form.cleaned_data) if form.is_valid() else None
     fmt=request.GET.get("format")
     if fmt:

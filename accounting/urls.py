@@ -4,7 +4,7 @@ from accounting_profile import views as business_profile_views, accounting_setti
 from accounting_contacts import views as contact_views, quick_views
 from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, reclassify, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
 
-from . import opening_balances,period_views,reconciliation,tax_directory,tax_allocations,activity_reports
+from . import opening_balances,period_views,reconciliation,tax_directory,tax_allocations,activity_reports,verification_exports
 from .sales_payout_report import sales_payout_report
 
 from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views, tax_review
@@ -15,6 +15,8 @@ urlpatterns = [
     path("manual/", home_views.manual_transactions, name="manual_transactions"),
     path("imports/connections/", home_views.connections, name="connections"),
     path("business-profile/period-controls/",period_views.periods,name="period_controls"),
+    path("reports/statement-verification/<int:pk>/<str:fmt>/",verification_exports.statement_export,name="statement_export"),
+    path("sales-tax/download/<str:fmt>/",verification_exports.tax_export,name="tax_export"),
     path("reports/statement-reconciliation/",reconciliation.reconcile,name="statement_reconciliation"),
     path("business-profile/opening-balances/", opening_balances.opening, name="opening_balances"),
     path("business-profile/accounting-settings/", accounting_settings.settings_view, name="accounting_settings"),
