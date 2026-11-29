@@ -8,7 +8,7 @@ from django import forms
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Sum, Q
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from .models import Account, JournalEntry, JournalLine, SalesTaxPayment, SalesTaxRecord
@@ -26,6 +26,13 @@ def tax_authorities():
     ).order_by("number")
 
 
+def payment_accounts():
+    from .import_preview import eligible_import_accounts
+    return Account.objects.filter(is_active=True,account_type="asset",children__isnull=True).filter(
+        Q(pk__in=eligible_import_accounts().values("pk"))|Q(name__iexact="Cash")|Q(detail_type__iexact="Cash on hand")
+    ).order_by("number")
+
+
 class TaxPaymentForm(forms.Form):
     authority = forms.ModelChoiceField(queryset=Account.objects.none(), label="Tax agency")
     year = forms.IntegerField(min_value=2026, max_value=9998)
@@ -38,9 +45,7 @@ class TaxPaymentForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["authority"].queryset = tax_authorities()
-        self.fields["bank_account"].queryset = Account.objects.filter(
-            is_active=True, account_type="asset"
-        ).order_by("number")
+        self.fields["bank_account"].queryset = payment_accounts()
         if not self.is_bound:
             self.initial.setdefault("paid_on", timezone.localdate())
             self.initial.setdefault("year", timezone.localdate().year)
@@ -61,7 +66,7 @@ def record_tax_payment(data, *, actor=None):
     bank = Account.objects.select_for_update().get(pk=data["bank_account"].pk)
     if not authority.is_active or authority.number not in TAX_AUTHORITIES or authority.account_type != "liability":
         raise ValidationError("Invalid or inactive tax agency.")
-    if not bank.is_active or bank.account_type != "asset":
+    if not payment_accounts().filter(pk=bank.pk).exists():
         raise ValidationError("Choose an active Cash or bank account.")
     amount = data["amount"]
     if amount < ZERO:

@@ -176,3 +176,11 @@ class SalesTaxTests(TestCase):
         self.assertContains(response, "Picked up at studio")
         self.assertContains(response, "not a verified state, county, city")
         self.assertContains(response, "$6.22")
+
+    def test_payment_accounts_exclude_non_cash_assets(self):
+        from .sales_tax import TaxPaymentForm
+        equipment=Account.objects.create(number="1060",name="Equipment",account_type="asset")
+        self.assertNotIn(equipment,TaxPaymentForm().fields["bank_account"].queryset)
+        with self.assertRaises(ValidationError):
+            record_tax_payment(dict(authority=self.ks,year=2026,quarter="4",amount=Decimal("1"),paid_on=date(2026,11,19),bank_account=equipment),actor=self.user)
+        self.assertFalse(JournalEntry.objects.exists())

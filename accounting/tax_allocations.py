@@ -34,24 +34,26 @@ def evidence_for(entry):
     if link or (entry.source=="reviewed_import" and kind=="woo" and pk.isdecimal()):
         o=link.order if link else WooOrderImport.objects.filter(pk=int(pk)).first()
         if o:
-            return dict(label="WooCommerce #"+str(o.source_order_id),location=o.tax_review.get("jurisdiction",""),tax_lines=o.payload.get("tax_lines",[]),shipping=o.shipping_total)
+            address=o.payload.get("shipping") or {}
+            destination=", ".join(str(address.get(k) or "").strip() for k in ("address_1","address_2","city","state","postcode","country") if address.get(k))
+            return dict(label="WooCommerce #"+str(o.source_order_id),location=o.tax_review.get("jurisdiction",""),destination=destination,tax_lines=o.payload.get("tax_lines",[]),shipping=o.shipping_total)
     if entry.source=="reviewed_import" and kind=="stripe" and pk.isdecimal():
         p=StripePaymentImport.objects.filter(pk=int(pk)).first()
         if p:return dict(label="Stripe "+p.charge_id,location=p.review_data.get("jurisdiction",""),tax_lines=[],shipping=p.review_data.get("shipping","0"))
     return dict(label=entry.description,location="",tax_lines=[],shipping="")
 
 class AllocationForm(forms.Form):
-    treatment=forms.ChoiceField(choices=[("jurisdiction","Report in verified jurisdiction"),("outside","Outside KS/MO filing scope"),("gallery","Gallery remits tax"),("adjustment","Non-sale / correction — review separately")])
+    treatment=forms.ChoiceField(label="Tax Status",choices=[("jurisdiction","Taxable"),("nontaxable","Non-taxable")],widget=forms.RadioSelect)
     rate=forms.ModelChoiceField(queryset=TaxJurisdictionRate.objects.none(),required=False,label="Verified jurisdiction rate")
-    taxable=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,label="Verified taxable sales (absolute amount)")
-    deduction_reason=forms.CharField(max_length=500,required=False,label="Deduction category / explanation")
-    state_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
-    county_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
-    city_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
-    district_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
-    evidence=forms.CharField(max_length=1000,widget=forms.Textarea(attrs={"rows":3}))
+    taxable=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,required=False,label="Verified taxable sales (absolute amount)")
+    deduction_reason=forms.CharField(max_length=500,required=False,label="Reason / Memo")
+    state_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,required=False,initial=0)
+    county_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,required=False,initial=0)
+    city_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,required=False,initial=0)
+    district_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,required=False,initial=0)
+    evidence=forms.CharField(max_length=1000,required=False,widget=forms.Textarea(attrs={"rows":3}))
     correction_reason=forms.CharField(required=False,max_length=1000,label="Reason for revising a saved allocation")
-    confirm=forms.BooleanField(label="I verified the sale, jurisdiction, taxable amount and actual tax allocation.")
+    confirm=forms.BooleanField(label="I verified the tax status and any applicable tax amounts.")
     def __init__(self,*args,entry,**kwargs):
         super().__init__(*args,**kwargs)
         self.entry=entry
@@ -62,17 +64,24 @@ class AllocationForm(forms.Form):
         gross,taxes,record=facts(self.entry)
         tax=sum(taxes.values(),ZERO)
         rate=d.get("rate")
+        for k in ("taxable","state_tax","county_tax","city_tax","district_tax"):
+            d[k]=d.get(k) or ZERO
         components=sum((d[k] for k in ("state_tax","county_tax","city_tax","district_tax")),ZERO)
         if len(taxes)>1 or d["taxable"]>abs(gross):
             raise forms.ValidationError("Mixed tax authorities or taxable amount exceeds the verified sale. Review journal first.")
         if d["treatment"]=="jurisdiction":
+            if not d["taxable"] and gross: self.add_error("taxable","Enter the taxable amount.")
+            if not d["evidence"]: self.add_error("evidence","Enter the source used to verify the allocation.")
             if not rate: self.add_error("rate","Select a verified jurisdiction.")
             elif TaxJurisdictionRate.objects.filter(state=rate.state,code=rate.code,effective_from__gt=rate.effective_from,effective_from__lte=self.entry.date).exists(): self.add_error("rate","Use the rate version effective on the sale date.")
             elif taxes and set(taxes)!={("2007" if rate.state=="KS" else "2010")}: self.add_error("rate","Jurisdiction state must match posted tax liability.")
             if components!=abs(tax): raise forms.ValidationError("Component amounts must equal actual posted tax, not an estimated tax.")
             if abs(gross)>d["taxable"] and not d["deduction_reason"]: self.add_error("deduction_reason","Explain nontaxable sales or deductions.")
-        elif tax or components or d["taxable"] or rate:
-            raise forms.ValidationError("Tax-bearing entries require verified jurisdiction allocation. For other treatment enter zero taxable/component amounts and no rate.")
+        else:
+            if tax or components or d["taxable"] or rate:
+                raise forms.ValidationError("Non-taxable sales cannot have posted tax or a taxable allocation. Correct the journal first if necessary.")
+            if not d["deduction_reason"]:self.add_error("deduction_reason","Explain why this sale is non-taxable for your filing.")
+            d["evidence"]=d["evidence"] or d["deduction_reason"]
         return d
 
 @staff_member_required(login_url="/admin/login/")
@@ -85,7 +94,7 @@ def allocate(request,pk):
         return HttpResponseBadRequest("Not an allocatable sale.")
     old=TaxSaleAllocation.objects.filter(journal_id=pk).first()
     editing=bool(old and (request.GET.get("revise")=="1" or request.POST.get("revise")=="1"))
-    initial={"taxable":record.taxable_amount if record else None}
+    initial={"treatment":"jurisdiction" if taxes else "","taxable":record.taxable_amount if record else abs(gross) if taxes else None}
     source=evidence_for(entry)
     if not old:
         # Only explicitly identified components can be suggested. Ambiguous labels
@@ -94,6 +103,9 @@ def allocate(request,pk):
         if components:initial.update(components)
     if editing:
         initial.update(old.snapshot)
+        if old.snapshot["treatment"]!="jurisdiction":
+            initial["treatment"]="nontaxable"
+            initial["deduction_reason"]=old.snapshot.get("deduction_reason") or old.snapshot["treatment"]
         initial.update(rate=old.rate_id,evidence=old.evidence)
     form=AllocationForm(request.POST or None,entry=entry,initial=initial)
     if request.method=="POST" and (not old or editing) and form.is_valid():
@@ -143,7 +155,7 @@ def quarter_review(start,end):
             continue
         s=a.snapshot
         if s["treatment"]!="jurisdiction":
-            excluded.append(dict(entry=e,gross=gross,treatment=s["treatment"]))
+            excluded.append(dict(entry=e,gross=gross,treatment="Non-taxable",reason=s.get("deduction_reason") or s["treatment"]))
             continue
         rate=a.rate
         key=rate.pk

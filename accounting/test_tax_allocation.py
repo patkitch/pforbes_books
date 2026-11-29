@@ -37,3 +37,23 @@ class TaxAllocationTests(TestCase):
         lines=[dict(label="State",tax_total="6"),dict(label="County",tax_total="1"),dict(label="City",tax_total="2")]
         self.assertEqual(component_suggestion(lines,Decimal("9"))["state_tax"],Decimal("6"))
         self.assertEqual(component_suggestion(lines,Decimal("8")),{})
+
+    def test_non_taxable_rejects_posted_tax(self):
+        response=self.client.post(self.url,dict(treatment="nontaxable",deduction_reason="Out of state",confirm="on"))
+        self.assertEqual(response.status_code,200)
+        self.assertFalse(TaxSaleAllocation.objects.exists())
+
+    def test_non_taxable_needs_only_reason(self):
+        from accounting_imports.models import WooOrderImport
+        e=JournalEntry.objects.create(date=date(2026,11,23),status="posted",source="reviewed_import",source_reference="woo:999")
+        JournalLine.objects.create(entry=e,account=Account.objects.get(number="4014"),credit=25)
+        JournalLine.objects.create(entry=e,account=Account.objects.get(number="1002"),debit=25)
+        WooOrderImport.objects.create(pk=999,source_order_id=7650,order_date=e.date,total=25,woo_status="completed",payload={"shipping":{"city":"El Cajon","state":"CA","country":"US"}})
+        url=reverse("accounting:tax_allocate",args=[e.pk])
+        self.assertContains(self.client.get(url),"El Cajon, CA, US")
+        self.assertEqual(self.client.post(url,dict(treatment="nontaxable",deduction_reason="Shipped outside filing scope",confirm="on")).status_code,302)
+        a=TaxSaleAllocation.objects.get(journal_id=e.pk)
+        self.assertEqual(a.snapshot["treatment"],"nontaxable")
+        self.assertEqual(Decimal(a.snapshot["taxable"]),0)
+        self.assertEqual(JournalEntry.objects.count(),2)
+        self.assertEqual(quarter_review(date(2026,10,1),date(2026,12,31))["excluded"][0]["treatment"],"Non-taxable")

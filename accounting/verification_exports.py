@@ -35,7 +35,7 @@ def tax_export(request,fmt):
     rows.append(("Entries needing review",Decimal(len(report["pending"]))))
     for x in report["pending"]:
         rows.extend([(f'Journal #{x["entry"].pk} | {x["source"]} | sales',x["gross"]),("Posted tax",x["tax"])])
-    for x in report["excluded"]:rows.append((f'Journal #{x["entry"].pk} | {x["treatment"]}',x["gross"]))
+    for x in report["excluded"]:rows.append((f'Journal #{x["entry"].pk} | {x["treatment"]} | {x["reason"]}',x["gross"]))
     raw=account_balances(end=end)
     for a in tax_authorities():
         q=quarterly_summary(year=year,quarter=quarter,authority=a)
