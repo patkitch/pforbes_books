@@ -32,6 +32,10 @@ def save_accounts(item,accounts):
 def map_account(pk,ledger_id):
     item=PlaidSandboxItem.objects.select_for_update().get(pk=1)
     account=item.accounts.get(pk=pk)
+    from .models import PlaidSandboxDecision,PlaidSandboxTransition
+    if account.ledger_account_id!=ledger_id:
+        if PlaidSandboxDecision.objects.filter(source__account=account).exists():raise PlaidError("Mapping locked after rehearsal decisions.")
+        PlaidSandboxTransition.objects.filter(account=account).delete()
     if not ledger_id:
         account.ledger_account_id=None
     else:

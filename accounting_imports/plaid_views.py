@@ -1,5 +1,8 @@
 """Staff-only Sandbox workflow, never creates accounting entries."""
 import json
+from datetime import date
+from django.core import signing
+from . import plaid_review
 from django.contrib.admin.views.decorators import staff_member_required
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -35,10 +38,14 @@ def dashboard(request):
                 service.connect(token,request.user)
             elif action=="map":
                 service.map_account(int(request.POST["account"]),int(request.POST["ledger"]) if request.POST.get("ledger") else None)
+            elif action=="transition":
+                plaid_review.configure(int(request.POST["account"]),date.fromisoformat(request.POST["start"]),request.user)
+            elif action=="decision":
+                plaid_review.decide(request.POST["token"],request.POST["decision"],request.POST.get("reason",""),request.user)
             elif action=="sync":
                 result=service.sync()
             else:raise api.PlaidError("Unknown Sandbox action.")
-        except (api.PlaidError,ValueError,KeyError,TypeError,ObjectDoesNotExist,IntegrityError) as exc:error=error_text(exc)
+        except (api.PlaidError,ValueError,KeyError,TypeError,ObjectDoesNotExist,IntegrityError,signing.BadSignature) as exc:error=error_text(exc)
         item=PlaidSandboxItem.objects.first()
     ledger=list(eligible_import_accounts().filter(children__isnull=True))
     dates=dict(ImportRow.objects.filter(batch__undone_at__isnull=True).values("account_id").annotate(last=Max("transaction_date")).values_list("account_id","last"))
@@ -50,7 +57,8 @@ def dashboard(request):
     rows=list(page.object_list)
     from .plaid_comparison import compare
     comparisons=compare(rows)
-    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,page=page,totals=totals,ready=api.configured(),error=error,result=result))
+    reviews=[plaid_review.preview(t,request.user) for t in rows]
+    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,reviews=reviews,page=page,totals=totals,ready=api.configured(),error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")

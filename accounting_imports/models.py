@@ -270,3 +270,23 @@ class PlaidSandboxTransaction(models.Model):
     removed = models.BooleanField(default=False)
     pending_transaction_id = models.CharField(max_length=255, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class PlaidSandboxTransition(models.Model):
+    """Explicit rehearsal start date tied to a specific simulated mapping."""
+    account = models.OneToOneField(PlaidSandboxAccount,on_delete=models.CASCADE,related_name="transition")
+    ledger_account_id = models.PositiveBigIntegerField()
+    start_date = models.DateField()
+    confirmed_by = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    confirmed_at = models.DateTimeField(auto_now=True)
+
+
+class PlaidSandboxDecision(models.Model):
+    """Rehearsal only: never creates ImportRow or JournalEntry."""
+    source = models.OneToOneField(PlaidSandboxTransaction,on_delete=models.PROTECT,related_name="decision")
+    ledger_account_id = models.PositiveBigIntegerField()
+    snapshot = models.JSONField()
+    action = models.CharField(max_length=20)
+    reason = models.CharField(max_length=500)
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)

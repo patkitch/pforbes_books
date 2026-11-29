@@ -1,0 +1,44 @@
+from datetime import date
+from decimal import Decimal
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from accounting.models import Account,JournalEntry
+from .models import PlaidSandboxItem,PlaidSandboxAccount,PlaidSandboxTransaction,PlaidSandboxDecision,ImportRow,ImportBatch
+from .plaid_review import configure,preview,decide
+from .plaid_client import PlaidError
+
+class TransitionRehearsalTests(TestCase):
+    def setUp(self):
+        self.user=get_user_model().objects.create_user(username="review",is_staff=True)
+        ledger=Account.objects.create(number="1002",name="Checking",account_type="asset")
+        item=PlaidSandboxItem.objects.create(item_id="i",encrypted_token="test",created_by=self.user)
+        self.a=PlaidSandboxAccount.objects.create(item=item,external_id="a",name="Checking",kind="depository",subtype="checking",currency="USD",ledger_account_id=ledger.pk)
+        self.t=PlaidSandboxTransaction.objects.create(account=self.a,external_id="t",date=date(2026,11,25),description="Shop",amount=Decimal("-15"),currency="USD")
+    def test_cutoff_and_acceptance_isolation(self):
+        self.assertEqual(preview(self.t,self.user)["state"],"Set transition date")
+        configure(self.a.pk,date(2026,11,26),self.user)
+        self.assertEqual(preview(self.t,self.user)["state"],"Before transition date")
+        configure(self.a.pk,date(2026,11,1),self.user)
+        token=preview(self.t,self.user)["token"]
+        decide(token,"accept","Rehearsal only",self.user)
+        self.assertEqual(PlaidSandboxDecision.objects.count(),1)
+        self.assertFalse(ImportRow.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+        with self.assertRaises(PlaidError):decide(token,"accept","Repeat",self.user)
+    def test_changed_source_rejected(self):
+        configure(self.a.pk,date(2026,11,1),self.user)
+        token=preview(self.t,self.user)["token"]
+        self.t.amount=Decimal("-16")
+        self.t.save()
+        with self.assertRaises(PlaidError):decide(token,"accept","Old preview",self.user)
+        self.assertFalse(PlaidSandboxDecision.objects.exists())
+    def test_candidate_blocks_accept(self):
+        configure(self.a.pk,date(2026,11,1),self.user)
+        batch=ImportBatch.objects.create(account_id=self.a.ledger_account_id,filename="sample.csv")
+        ImportRow.objects.create(batch=batch,account_id=self.a.ledger_account_id,transaction_date=self.t.date,description="Shop",amount=self.t.amount,fingerprint="sample")
+        p=preview(self.t,self.user)
+        self.assertEqual(p["state"],"Possible duplicate")
+        with self.assertRaises(PlaidError):decide(p["token"],"accept","Not safe",self.user)
+        decide(p["token"],"duplicate","Simulation candidate",self.user)
+        self.assertEqual(ImportRow.objects.count(),1)
+        self.assertFalse(JournalEntry.objects.exists())
