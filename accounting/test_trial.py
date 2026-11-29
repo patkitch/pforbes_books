@@ -56,10 +56,10 @@ class TrialBalanceTests(TestCase):
         self.entry(2, "posted", [
             (self.bank, "100", "0"), (self.sales, "0", "100")
         ])
-        response = self.client.get(reverse("accounting:trial_balance"))
+        response = self.client.get(reverse("accounting:trial_balance"), {"as_of":"2027-01-31"})
         self.assertContains(response, "Trial Balance balances")
         self.assertContains(response, "100.00")
-        response = self.client.get(reverse("accounting:trial_balance_csv"))
+        response = self.client.get(reverse("accounting:trial_balance_csv"), {"as_of":"2027-01-31"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
         self.assertIn(b"100.00", response.content)
