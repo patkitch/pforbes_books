@@ -42,9 +42,9 @@ def preview(t,actor):
     snapshot,state=facts(t)
     decision=PlaidSandboxDecision.objects.filter(source=t).first()
     if decision:
-        state="Decision recorded" if decision.snapshot==snapshot else "Changed after decision — review required"
+        state="Decision recorded" if decision.snapshot==snapshot and valid_mapping(t.account) else "Changed after decision — review required"
     token=signing.dumps(dict(pk=t.pk,user=actor.pk,snapshot=snapshot),salt=SALT) if not decision and state in ("Possible duplicate","Eligible for rehearsal") else ""
-    return dict(source=t,state=state,token=token,decision=decision)
+    return dict(source=t,state=state,token=token,decision=decision,matches=snapshot["matches"])
 
 @transaction.atomic
 def decide(token,action,reason,actor):

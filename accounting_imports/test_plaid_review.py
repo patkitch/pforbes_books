@@ -74,3 +74,27 @@ class TransitionRehearsalTests(TestCase):
         p=preview(self.t,self.user)
         self.assertEqual(p["state"],"Within CSV history — investigate")
         self.assertFalse(p["token"])
+
+    def test_decision_changes_are_visible_and_original_preserved(self):
+        configure(self.a.pk,date(2026,11,1),self.user)
+        self.t.refresh_from_db()
+        decision=decide(preview(self.t,self.user)["token"],"accept","Simulation",self.user)
+        self.t.removed=True
+        self.t.save()
+        p=preview(self.t,self.user)
+        self.assertEqual(p["state"],"Changed after decision — review required")
+        self.assertFalse(p["token"])
+        decision.refresh_from_db()
+        self.assertFalse(decision.snapshot["removed"])
+        self.assertEqual(PlaidSandboxDecision.objects.count(),1)
+        self.assertFalse(ImportRow.objects.exists())
+
+    def test_dashboard_filter_by_account_and_status(self):
+        from django.urls import reverse
+        self.client.force_login(self.user)
+        self.t.description="Unique settled example"
+        self.t.save()
+        PlaidSandboxTransaction.objects.create(account=self.a,external_id="pending",date=self.t.date,description="Unique pending example",amount=self.t.amount,currency="USD",pending=True)
+        response=self.client.get(reverse("accounting:plaid_dashboard"),{"account":self.a.pk,"status":"settled"})
+        self.assertContains(response,"Unique settled example")
+        self.assertNotContains(response,"Unique pending example")

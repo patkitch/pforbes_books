@@ -53,12 +53,21 @@ def dashboard(request):
     accounts=list(item.accounts.order_by("name")) if item else []
     query=PlaidSandboxTransaction.objects.filter(account__item=item) if item else PlaidSandboxTransaction.objects.none()
     totals=dict(total=query.count(),settled=query.filter(pending=False,removed=False).count(),pending=query.filter(pending=True,removed=False).count(),removed=query.filter(removed=True).count())
+    selected=request.GET.get("account","")
+    if selected.isdecimal() and len(selected)<=18:
+        query=query.filter(account_id=int(selected))
+    else:selected=""
+    status=request.GET.get("status","")
+    if status=="settled":query=query.filter(pending=False,removed=False)
+    elif status=="pending":query=query.filter(pending=True,removed=False)
+    elif status=="removed":query=query.filter(removed=True)
+    else:status=""
     page=Paginator(query.select_related("account").order_by("-date","-pk"),50).get_page(request.GET.get("page"))
     rows=list(page.object_list)
     from .plaid_comparison import compare
     comparisons=compare(rows)
     reviews=[plaid_review.preview(t,request.user) for t in rows]
-    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,reviews=reviews,page=page,totals=totals,ready=api.configured(),error=error,result=result))
+    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,reviews=reviews,selected=selected,status=status,page=page,totals=totals,ready=api.configured(),error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")
