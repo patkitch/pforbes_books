@@ -38,3 +38,7 @@ INSTALLED_APPS += ["accounting.apps.AccountingConfig","accounting_contacts.apps.
 ROOT_URLCONF="config.urls_accounting_hosted"
 # No financial posting on the first online rehearsal.
 ACCOUNTING_HOSTED_READ_ONLY=True
+
+# Keep the existing Windows migration history untouched.
+MIGRATION_MODULES={"accounting":"accounting.hosted_migrations"}
+STATIC_URL="/static/"

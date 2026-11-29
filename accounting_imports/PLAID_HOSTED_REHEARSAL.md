@@ -7,3 +7,8 @@ Required secret environment variables: ACCOUNTING_DATABASE_URL, ACCOUNTING_SECRE
 Use server-side database sessions. Confirm proxy strips untrusted forwarded headers, enforce HTTPS, private staff login, secure cookies, no public financial routes. Check migrations on the dedicated database only; accounting core migration/initialization and restore procedure must be verified before deployment. Do not copy local test journals into official 2027 ledger. Keep real bank Item/token persistent; avoid reconnecting on transient errors.
 
 This is a preliminary settings module, not a tested DigitalOcean deployment specification. No live connection, automatic sync, or journal posting is authorized.
+
+
+## Fresh database initialization (only after explicit deployment approval)
+
+Hosted settings use a separate accounting migration module; never copy it into the existing local migrations directory. Run migrate --settings=config.settings_accounting_hosted on the dedicated empty hosted database, followed by check --deploy. Create a dedicated administrator with createsuperuser. Export the current account definitions locally using transfer_rehearsal_coa export <new-json-path> --settings=config.settings_accounting; inspect the file and transfer privately (not GitHub). Preview with transfer_rehearsal_coa preview <path> --settings=config.settings_accounting_hosted, then apply using transfer_rehearsal_coa apply <path> --confirm-hosted --settings=config.settings_accounting_hosted. This transfers definitions and parent links by account number, not local IDs, balances, journal history, imported transactions, users or tokens. Verify account count and 4013 Gallery Commission. Actual PostgreSQL deployment and restore still require acceptance testing.

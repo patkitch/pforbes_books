@@ -45,3 +45,5 @@ TIME_ZONE = "America/Chicago"
 STATIC_URL = "/static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+MIGRATION_MODULES={"accounting":"accounting.hosted_migrations"}
