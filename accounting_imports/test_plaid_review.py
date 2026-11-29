@@ -42,3 +42,35 @@ class TransitionRehearsalTests(TestCase):
         decide(p["token"],"duplicate","Simulation candidate",self.user)
         self.assertEqual(ImportRow.objects.count(),1)
         self.assertFalse(JournalEntry.objects.exists())
+
+    def test_rehearsal_adapter_stages_once_and_never_posts(self):
+        from .plaid_staging import stage_test_transaction
+        args=dict(account_id=self.a.ledger_account_id,external_id="test-1",day=self.t.date,description=self.t.description,amount=self.t.amount,actor=self.user)
+        row,created=stage_test_transaction(**args)
+        self.assertTrue(created)
+        self.assertEqual(row.status,ImportRow.PENDING)
+        self.assertEqual(row.source_details["source_format"],"plaid_rehearsal")
+        again,created=stage_test_transaction(**args)
+        self.assertFalse(created)
+        self.assertEqual(row.pk,again.pk)
+        with self.assertRaises(PlaidError):stage_test_transaction(**dict(args,amount=Decimal("-16")))
+        with self.assertRaises(PlaidError):stage_test_transaction(**dict(args,external_id="test-2"))
+        self.assertEqual(ImportRow.objects.count(),1)
+        self.assertFalse(JournalEntry.objects.exists())
+
+    def test_staging_adapter_disabled_outside_isolated_database(self):
+        from .plaid_staging import stage_test_transaction
+        from unittest.mock import patch
+        from django.conf import settings
+        with patch.dict(settings.DATABASES["default"],{"NAME":"not-an-isolated-db"}):
+            with self.assertRaises(PlaidError):
+                stage_test_transaction(account_id=self.a.ledger_account_id,external_id="test",day=self.t.date,description="Shop",amount=self.t.amount,actor=self.user)
+        self.assertFalse(ImportRow.objects.exists())
+
+    def test_unmatched_overlap_cannot_be_accepted(self):
+        configure(self.a.pk,date(2026,11,1),self.user)
+        batch=ImportBatch.objects.create(account_id=self.a.ledger_account_id,filename="sample.csv")
+        ImportRow.objects.create(batch=batch,account_id=self.a.ledger_account_id,transaction_date=self.t.date,description="Different",amount=Decimal("-99"),fingerprint="sample")
+        p=preview(self.t,self.user)
+        self.assertEqual(p["state"],"Within CSV history — investigate")
+        self.assertFalse(p["token"])

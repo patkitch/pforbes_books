@@ -27,12 +27,14 @@ def facts(t):
     a=t.account
     transition=PlaidSandboxTransition.objects.filter(account=a,ledger_account_id=a.ledger_account_id).first()
     candidates=compare([t])[0]
-    snapshot=dict(account=a.pk,ledger=a.ledger_account_id,date=t.date.isoformat(),description=t.description,amount=str(t.amount),currency=t.currency,pending=t.pending,removed=t.removed,start=transition.start_date.isoformat() if transition else None,matches=[dict(pk=r.pk,date=r.transaction_date.isoformat(),amount=str(r.amount),description=r.description,status=r.status) for r in candidates["matches"]])
+    snapshot=dict(account=a.pk,ledger=a.ledger_account_id,date=t.date.isoformat(),description=t.description,amount=format(t.amount,".2f"),currency=t.currency,pending=t.pending,removed=t.removed,start=transition.start_date.isoformat() if transition else None,matches=[dict(pk=r.pk,date=r.transaction_date.isoformat(),amount=format(r.amount,".2f"),description=r.description,status=r.status) for r in candidates["matches"]])
     if not valid_mapping(a):state="Unmapped"
     elif t.removed or t.pending or t.currency!="USD":state="Not eligible"
     elif not transition:state="Set transition date"
     elif t.date<transition.start_date:state="Before transition date"
     elif candidates["matches"]:state="Possible duplicate"
+    elif candidates["status"]=="Within CSV history — review missing match":state="Within CSV history — investigate"
+    elif candidates["status"]=="No CSV history — establish start date":state="Eligible for rehearsal"
     else:state="Eligible for rehearsal"
     return snapshot,state
 
