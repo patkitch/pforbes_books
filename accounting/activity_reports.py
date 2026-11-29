@@ -60,7 +60,7 @@ def activity(kind,start,end,contact=None):
         elif kind in ("customer","income"):amount=l.credit-l.debit
         else:amount=l.debit-l.credit
         g["total"]+=amount;g["debits"]+=l.debit;g["credits"]+=l.credit;g["journals"].add(e.pk)
-        if kind=="customer" and amount>0 and e.source not in ("category_correction","manual_reversal") and not e.reversed_by_entry_id:g["purchases"].add(e.pk)
+        if kind=="customer" and person and amount>0 and e.source not in ("category_correction","manual_reversal") and not e.reversed_by_entry_id:g["purchases"].add(e.pk)
         g["rows"].append(dict(entry=e,account=l.account,amount=amount,debit=l.debit,credit=l.credit,receipts=receipts[e.pk],memo=l.memo))
     ordered=sorted(groups.values(),key=lambda g:g["label"].casefold())
     for g in ordered:g["purchase_count"]=len(g["purchases"]);g["journal_count"]=len(g["journals"])
@@ -87,7 +87,7 @@ def activity_view(request,kind):
                     if x["debit"]:rows.append((label+" — Debit",x["debit"]))
                     if x["credit"]:rows.append((label+" — Credit",x["credit"]))
                 else:rows.append((label,x["amount"]))
-            if kind=="customer":rows.append((f"Purchase journals: {g['purchase_count']}",None))
+            if kind=="customer":rows.append((f"Purchases: {g['purchase_count']}",None))
             rows.append(("Total "+g["label"],g["total"]))
         rows.append(("Total net activity",report["total"]))
         if kind=="ledger":rows.extend([("Total debits",report["debits"]),("Total credits",report["credits"])])

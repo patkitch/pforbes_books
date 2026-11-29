@@ -37,9 +37,12 @@ def _fingerprint(row):
 @transaction.atomic
 def stage_rows(account, filename, rows, actor=None):
     """Deduplicate per account while retaining legitimate identical rows in one statement."""
+    summary=dict(getattr(rows,"summary",{}))
+    if summary and getattr(rows,"statement_period",None):
+        summary.update(rows.statement_period)
     batch = ImportBatch.objects.create(
         account_id=account.pk, filename=filename[:255], created_by=actor,
-        statement_summary=getattr(rows, "summary", {}),
+        statement_summary=summary,
     )
     occurrences = Counter()
     added = skipped = 0
@@ -62,6 +65,10 @@ def stage_rows(account, filename, rows, actor=None):
             added += 1
         else:
             skipped += 1
+    if summary and getattr(rows,"statement_period",None):
+        summary["row_keys"]=[[fp,i] for fp,n in sorted(occurrences.items()) for i in range(1,n+1)]
+        batch.statement_summary=summary
+        batch.save(update_fields=["statement_summary"])
     return batch, added, skipped
 
 

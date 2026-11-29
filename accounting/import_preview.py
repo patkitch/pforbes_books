@@ -178,9 +178,10 @@ def preview(request):
 
 class ParsedRows(list):
     """List-compatible result with optional source statement summary."""
-    def __init__(self, rows, summary=None):
+    def __init__(self, rows, summary=None, statement_period=None):
         super().__init__(rows)
         self.summary = summary or {}
+        self.statement_period = statement_period or {}
 
 
 def _boa_date(value, line):
@@ -227,6 +228,10 @@ def _parse_boa_bank(source):
         if len(cells) != 3 or not cells[0].startswith(label) or cells[1].strip():
             raise ValueError("Invalid Bank of America statement summary.")
         totals.append(_parse_amount(cells[2], i + 1))
+    start = _boa_date(source[1][0][len(labels[0]):], 2)
+    end = _boa_date(source[4][0][len(labels[3]):], 5)
+    if start > end:
+        raise ValueError("Invalid bank statement period.")
     beginning, credits, debits, ending = totals
     if credits < 0 or debits > 0 or beginning + credits + debits != ending:
         raise ValueError("Bank statement summary does not balance.")
@@ -259,9 +264,11 @@ def _parse_boa_bank(source):
         rows.append(row)
     if not rows:
         raise ValueError("CSV contains no transactions.")
+    if any(not start <= r["date"] <= end for r in rows):
+        raise ValueError("Bank transaction date outside statement period.")
     if (sum((r["amount"] for r in rows if r["amount"] > 0), Decimal("0")) != credits
         or sum((r["amount"] for r in rows if r["amount"] < 0), Decimal("0")) != debits
         or running != ending):
         raise ValueError("Bank transactions do not match statement totals.")
     return ParsedRows(rows, {"beginning": str(beginning), "credits": str(credits),
-                             "debits": str(debits), "ending": str(ending)})
+                             "debits": str(debits), "ending": str(ending)}, statement_period={"start":start.isoformat(),"end":end.isoformat(),"count":len(rows)})
