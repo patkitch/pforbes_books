@@ -13,32 +13,53 @@ from .models import Customer, Receipt, ReceiptItem, TransactionParty, Vendor
 from .services import link_contact
 
 
-@staff_member_required(login_url="/admin/login/")
-def vendors(request):
-    query = request.GET.get("q", "").strip()
-    records = Vendor.objects.all()
-    if query:
-        records = records.filter(
-            Q(name__icontains=query) | Q(email__icontains=query)
-        )
-    return render(request, "accounting_contacts/list.html", {
-        "records": records[:300], "kind": "vendors",
-        "title": "Vendors", "query": query,
-    })
+def directory(request,kind):
+    from django.core.paginator import Paginator
+    from accounting.activity_reports import activity
+    from accounting.report_views import ProfitLossDates
+    from accounting.date_ranges import working_year,reference_day
+    from django.utils import timezone
+    from datetime import date
+    from urllib.parse import urlencode
+    model=Vendor if kind=="vendor" else Customer
+    query=request.GET.get("q","").strip()
+    status=request.GET.get("status","all")
+    records=model.objects.all()
+    if query:records=records.filter(Q(name__icontains=query)|Q(email__icontains=query))
+    if status in ("active","inactive"):records=records.filter(is_active=status=="active")
+    year=working_year()
+    defaults={"start":date(year,1,1),"end":reference_day(year,timezone.localdate())}
+    form=ProfitLossDates({**defaults,**request.GET.dict()})
+    report=activity(kind,**form.cleaned_data) if form.is_valid() else None
+    groups={g["contact"].pk:g for g in report["groups"] if g["contact"]} if report else {}
+    all_records=list(records)
+    for item in all_records:
+        g=groups.get(item.pk)
+        item.period_total=g["total"] if g else Decimal("0")
+        item.period_count=g["purchase_count"] if g and kind=="customer" else g["journal_count"] if g else 0
+        item.last_activity=max((x["entry"].date for x in g["rows"]),default=None) if g else None
+    repeat=request.GET.get("repeat")=="1" and kind=="customer"
+    if repeat:all_records=[x for x in all_records if x.period_count>=2]
+    params={k:request.GET.get(k,v) for k,v in defaults.items()}
+    params.update(q=query,status=status,repeat="1" if repeat else "")
+    if request.GET.get("format")=="xlsx" and report:
+        from accounting.report_exports import make_xlsx
+        from django.http import HttpResponse
+        rows=[("P. Forbes Art",None),(kind.title()+" Directory",None),(f'{report["start"]} through {report["end"]}',None)]
+        for item in all_records:
+            rows.extend([(item.name,item.period_total),(f'Email: {item.email} | Phone: {item.phone} | Status: {"Active" if item.is_active else "Inactive"}',None),("Activity count",Decimal(item.period_count)),(f'Last activity: {item.last_activity or "None"}',None)])
+        response=HttpResponse(make_xlsx(rows),content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"]=f'attachment; filename="{kind}_directory.xlsx"'
+        response["Cache-Control"]="no-store"
+        return response
+    page=Paginator(all_records,50).get_page(request.GET.get("page"))
+    return render(request,"accounting_contacts/list.html",dict(records=page.object_list,kind=kind+"s",title=kind.title()+"s",query=query,status=status,repeat=repeat,form=form,report=report,page=page,page_query=urlencode(params)))
 
+@staff_member_required(login_url="/admin/login/")
+def vendors(request):return directory(request,"vendor")
 
 @staff_member_required(login_url="/admin/login/")
-def customers(request):
-    query = request.GET.get("q", "").strip()
-    records = Customer.objects.all()
-    if query:
-        records = records.filter(
-            Q(name__icontains=query) | Q(email__icontains=query)
-        )
-    return render(request, "accounting_contacts/list.html", {
-        "records": records[:300], "kind": "customers",
-        "title": "Customers", "query": query,
-    })
+def customers(request):return directory(request,"customer")
 
 
 @staff_member_required(login_url="/admin/login/")

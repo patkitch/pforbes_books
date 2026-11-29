@@ -8,7 +8,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404,render,redirect
 from django.core.exceptions import ValidationError
 from accounting_profile.models import TaxJurisdictionRate,TaxSaleAllocation
-from .models import JournalEntry,SalesTaxRecord
+from .models import JournalEntry,SalesTaxRecord,AuditEvent
 from .period_controls import ensure_open_period
 ZERO=Decimal("0")
 SALE_ACCOUNTS=("4011","4012","4013","4014","4015","4008")
@@ -50,6 +50,7 @@ class AllocationForm(forms.Form):
     city_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
     district_tax=forms.DecimalField(max_digits=14,decimal_places=2,min_value=ZERO,initial=0)
     evidence=forms.CharField(max_length=1000,widget=forms.Textarea(attrs={"rows":3}))
+    correction_reason=forms.CharField(required=False,max_length=1000,label="Reason for revising a saved allocation")
     confirm=forms.BooleanField(label="I verified the sale, jurisdiction, taxable amount and actual tax allocation.")
     def __init__(self,*args,entry,**kwargs):
         super().__init__(*args,**kwargs)
@@ -83,19 +84,53 @@ def allocate(request,pk):
         from django.http import HttpResponseBadRequest
         return HttpResponseBadRequest("Not an allocatable sale.")
     old=TaxSaleAllocation.objects.filter(journal_id=pk).first()
+    editing=bool(old and (request.GET.get("revise")=="1" or request.POST.get("revise")=="1"))
     initial={"taxable":record.taxable_amount if record else None}
+    source=evidence_for(entry)
+    if not old:
+        # Only explicitly identified components can be suggested. Ambiguous labels
+        # or totals never matching the journal require manual verification.
+        components=component_suggestion(source["tax_lines"],sum(taxes.values(),ZERO))
+        if components:initial.update(components)
+    if editing:
+        initial.update(old.snapshot)
+        initial.update(rate=old.rate_id,evidence=old.evidence)
     form=AllocationForm(request.POST or None,entry=entry,initial=initial)
-    if request.method=="POST" and not old and form.is_valid():
-        try: ensure_open_period(entry.date,lock=True)
-        except ValidationError as exc: form.add_error(None,exc)
-        else:
+    if request.method=="POST" and (not old or editing) and form.is_valid():
+        if old and not form.cleaned_data["correction_reason"]:
+            form.add_error("correction_reason","Enter a reason for changing the saved allocation.")
+        try:ensure_open_period(entry.date,lock=True)
+        except ValidationError as exc:form.add_error(None,exc)
+        if not form.errors:
             d=form.cleaned_data
-            TaxSaleAllocation.objects.create(journal_id=pk,rate=d["rate"],actor=request.user,evidence=d["evidence"],snapshot={
+            new_snapshot={
                 "gross":str(gross),"taxes":{k:str(v) for k,v in taxes.items()},"treatment":d["treatment"],"deduction_reason":d["deduction_reason"],
                 **{k:str(d[k]) for k in ("taxable","state_tax","county_tax","city_tax","district_tax")}
-            })
+            }
+            if old:
+                import json
+                AuditEvent.objects.create(entry=entry,action="tax_allocation_revised",actor=request.user,note=json.dumps(dict(previous=old.snapshot,previous_rate=old.rate_id,previous_evidence=old.evidence,previous_actor=old.actor_id,reason=d["correction_reason"],replacement=new_snapshot,replacement_rate=d["rate"].pk if d["rate"] else None)))
+            TaxSaleAllocation.objects.update_or_create(journal_id=pk,defaults=dict(rate=d["rate"],actor=request.user,evidence=d["evidence"],snapshot=new_snapshot))
             return redirect("accounting:tax_allocate",pk=pk)
-    return render(request,"accounting/tax_allocate.html",dict(entry=entry,gross=gross,tax=sum(taxes.values(),ZERO),source=evidence_for(entry),form=form,allocation=old))
+    return render(request,"accounting/tax_allocate.html",dict(entry=entry,gross=gross,tax=sum(taxes.values(),ZERO),source=source,form=form,allocation=old,editing=editing,history=entry.audit_events.filter(action="tax_allocation_revised")))
+
+def component_suggestion(lines,tax):
+    import re
+    from decimal import InvalidOperation
+    result={k+"_tax":ZERO for k in ("state","county","city","district")}
+    if not isinstance(lines,list) or not lines or tax<=0:return {}
+    for line in lines:
+        if not isinstance(line,dict):return {}
+        label=str(line.get("label","")).casefold()
+        keys=[k for k in ("state","county","city","district") if re.search(r"\b"+k+r"\b",label)]
+        if len(keys)!=1:return {}
+        try:
+            value=Decimal(str(line["tax_total"]))+Decimal(str(line.get("shipping_tax_total","0")))
+            if not value.is_finite() or value<0 or value!=value.quantize(Decimal(".01")):return {}
+        except (KeyError,InvalidOperation,ValueError,TypeError):return {}
+        result[keys[0]+"_tax"]+=value
+    return result if sum(result.values(),ZERO)==tax else {}
+
 
 def quarter_review(start,end):
     groups={};pending=[];excluded=[]
@@ -114,10 +149,11 @@ def quarter_review(start,end):
         key=rate.pk
         row=groups.setdefault(key,dict(rate=rate,gross=ZERO,taxable=ZERO,deductions=ZERO,state_tax=ZERO,county_tax=ZERO,city_tax=ZERO,district_tax=ZERO,tax=ZERO,deduction_categories={}))
         sign=-1 if gross<0 else 1
+        tax_sign=-1 if sum(taxes.values(),ZERO)<0 else 1
         taxable=Decimal(s["taxable"])*sign
         row["gross"]+=gross;row["taxable"]+=taxable;row["deductions"]+=gross-taxable
         if s["deduction_reason"]:
             label=s["deduction_reason"];row["deduction_categories"][label]=row["deduction_categories"].get(label,ZERO)+gross-taxable
-        for k in ("state_tax","county_tax","city_tax","district_tax"):row[k]+=Decimal(s[k])*sign
+        for k in ("state_tax","county_tax","city_tax","district_tax"):row[k]+=Decimal(s[k])*tax_sign
         row["tax"]+=sum(taxes.values(),ZERO)
     return dict(groups=list(groups.values()),pending=pending,excluded=excluded)
