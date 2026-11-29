@@ -45,12 +45,18 @@ ALLOWED={"/link/token/create","/item/public_token/exchange","/accounts/get","/tr
 
 def call(path,**payload):
     if path not in ALLOWED:raise PlaidError("Unsupported Sandbox request.")
+    if "access_token" in payload and not str(payload["access_token"]).startswith("access-sandbox-"):
+        raise PlaidError("Only Sandbox access tokens are accepted.")
+    if "public_token" in payload and not str(payload["public_token"]).startswith("public-sandbox-"):
+        raise PlaidError("Only Sandbox public tokens are accepted.")
     client,secret,_=credentials()
     body=json.dumps({**payload,"client_id":client,"secret":secret}).encode()
     request=Request("https://sandbox.plaid.com"+path,data=body,headers={"Content-Type":"application/json","Plaid-Version":"2020-09-14"},method="POST")
     try:
         with build_opener(NoRedirect()).open(request,timeout=25) as response:
-            data=json.loads(response.read(8_000_000))
+            raw=response.read(8_000_001)
+            if len(raw)>8_000_000:raise PlaidError("Sandbox response exceeds the supported size.")
+            data=json.loads(raw,parse_float=__import__("decimal").Decimal)
     except HTTPError as exc:
         try: code=json.loads(exc.read(100000)).get("error_code","API_ERROR")
         except (ValueError,OSError,AttributeError):code="API_ERROR"

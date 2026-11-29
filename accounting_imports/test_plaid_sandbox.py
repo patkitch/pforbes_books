@@ -120,3 +120,25 @@ class PlaidSandboxTests(TestCase):
         item.refresh_from_db()
         self.assertEqual(item.cursor,"")
         self.assertFalse(PlaidSandboxTransaction.objects.exists())
+
+    def test_transport_rejects_live_tokens_before_network(self):
+        with patch.object(api,"build_opener") as opener:
+            with self.assertRaises(api.PlaidError):api.call("/accounts/get",access_token="access-production-example")
+            with self.assertRaises(api.PlaidError):api.call("/item/public_token/exchange",public_token="public-production-example")
+            opener.assert_not_called()
+
+    def test_link_exchange_requires_session_and_csrf(self):
+        from django.test import Client
+        url=reverse("accounting:plaid_exchange")
+        self.assertEqual(self.client.post(url,{"public_token":"public-sandbox-example"},content_type="application/json").status_code,400)
+        strict=Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
+        self.assertEqual(strict.post(reverse("accounting:plaid_link_token"),{},content_type="application/json").status_code,403)
+        with patch.object(api,"create_link",return_value="link-sandbox-example"):
+            self.assertEqual(self.client.post(reverse("accounting:plaid_link_token")).status_code,200)
+        session=self.client.session
+        session["plaid_sandbox_link_started"]={"user":self.user.pk,"expires":0}
+        session.save()
+        with patch.object(service,"connect") as connect:
+            self.assertEqual(self.client.post(url,{"public_token":"public-sandbox-example"},content_type="application/json").status_code,400)
+            connect.assert_not_called()

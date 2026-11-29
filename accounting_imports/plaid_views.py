@@ -6,6 +6,7 @@ from django.views.decorators.http import require_POST
 from django.http import JsonResponse
 from django.shortcuts import render,redirect
 from django.contrib import messages
+from django.utils import timezone
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError
 from django.db.models import Max,Count
@@ -58,7 +59,7 @@ def link_token(request):
     try:
         if PlaidSandboxItem.objects.exists():raise api.PlaidError("Reuse the existing Sandbox connection.")
         token=api.create_link(request.user.pk)
-        request.session["plaid_sandbox_link_started"]=True
+        request.session["plaid_sandbox_link_started"]={"user":request.user.pk,"expires":int(timezone.now().timestamp())+900}
         return JsonResponse({"link_token":token})
     except (api.PlaidError,KeyError,TypeError) as exc:return JsonResponse({"error":error_text(exc)},status=400)
 
@@ -67,7 +68,9 @@ def link_token(request):
 @require_POST
 def exchange(request):
     try:
-        if not request.session.pop("plaid_sandbox_link_started",False):raise api.PlaidError("Start Sandbox Link first.")
+        started=request.session.pop("plaid_sandbox_link_started",None)
+        if not isinstance(started,dict) or started.get("user")!=request.user.pk or started.get("expires",0)<int(timezone.now().timestamp()):
+            raise api.PlaidError("Start Sandbox Link again. The session is missing or expired.")
         if len(request.body)>4096:raise ValueError()
         token=json.loads(request.body)["public_token"]
         service.connect(token,request.user)
