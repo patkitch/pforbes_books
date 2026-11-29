@@ -28,7 +28,7 @@ def tax_authorities():
 
 class TaxPaymentForm(forms.Form):
     authority = forms.ModelChoiceField(queryset=Account.objects.none(), label="Tax agency")
-    year = forms.IntegerField(min_value=2026, max_value=9999)
+    year = forms.IntegerField(min_value=2026, max_value=9998)
     quarter = forms.ChoiceField(choices=[(x, f"Q{x}") for x in (1, 2, 3, 4)])
     amount = forms.DecimalField(min_value=ZERO, max_digits=14, decimal_places=2, label="Tax amount")
     paid_on = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}), label="Payment date")
@@ -68,6 +68,8 @@ def record_tax_payment(data, *, actor=None):
         raise ValidationError("Payment cannot be negative.")
     if data["paid_on"] < LEDGER_START:
         raise ValidationError("Payment date is before the start of the test ledger.")
+    if SalesTaxPayment.objects.filter(authority=authority,year=data["year"],quarter=int(data["quarter"]),amount=amount,paid_on=data["paid_on"],bank_account=bank).exists():
+        raise ValidationError("Identical tax payment already recorded. Review existing payments instead.")
     entry = None
     if amount > ZERO:
         ensure_open_period(data["paid_on"])
@@ -160,7 +162,7 @@ def tax_dashboard(request):
     quarter = (now.month - 1) // 3 + 1
     raw_year = request.GET.get("year")
     raw_quarter = request.GET.get("quarter")
-    if raw_year and raw_year.isdigit() and 2026 <= int(raw_year) <= 9999:
+    if raw_year and raw_year.isdigit() and 2026 <= int(raw_year) <= 9998:
         year = int(raw_year)
     if raw_quarter in ("1", "2", "3", "4"):
         quarter = int(raw_quarter)
@@ -176,7 +178,10 @@ def tax_dashboard(request):
             form.add_error(None, exc)
         else:
             return redirect(f"{request.path}?year={form.cleaned_data['year']}&quarter={form.cleaned_data['quarter']}")
+    from .tax_allocations import quarter_review
+    filing=quarter_review(*quarter_dates(year,quarter))
     return render(request, "accounting/sales_tax.html", {
+        "filing":filing,
         "form": form, "reports": reports, "year": year, "quarter": quarter,
         "year_options": range(2026, max(2027, now.year) + 2),
         "quarters": (1, 2, 3, 4),

@@ -27,7 +27,7 @@ def candidates(row):
     used_ids = {d.get("matched_journal") for d in ImportRow.objects.filter(status=ImportRow.POSTED).values_list("review_data",flat=True)}
     qs = JournalEntry.objects.filter(status="posted", reversed_by_entry__isnull=True,
         date__range=(row.transaction_date-timedelta(days=14),row.transaction_date+timedelta(days=14)),
-        lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax","sales_tax_sale"))
+        lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax","sales_tax_sale","sales_tax"))
     result=[]
     for e in qs.distinct().prefetch_related("lines__account"):
         if e.pk in used_ids or hasattr(e,"reverses_entry"):
