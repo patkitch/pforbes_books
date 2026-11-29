@@ -45,7 +45,7 @@ class AccountingInterfaceTests(TestCase):
             from .models import JournalLine
             JournalLine.objects.create(entry=entry, account=self.bank, debit=Decimal(amount))
             JournalLine.objects.create(entry=entry, account=self.sales, credit=Decimal(amount))
-        dash = self.client.get(reverse("accounting:dashboard"))
+        dash = self.client.get(reverse("accounting:dashboard"), {"year":2027,"preset":"year"})
         self.assertContains(dash, "&#36;250.00")
         self.assertNotContains(dash, "$300.00")
 

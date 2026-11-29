@@ -12,35 +12,34 @@ from .reporting import account_balances, profit_and_loss
 from .period_controls import LEDGER_START
 
 
-def _display_date():
-    """Show existing future-dated test records while the local test ledger is being developed."""
-    today = timezone.localdate()
-    latest = JournalEntry.objects.filter(status="posted").aggregate(
-        most_recent=Max("date")
-    )["most_recent"]
-    return max(today, LEDGER_START, latest or LEDGER_START)
-
-
 @staff_member_required(login_url="/admin/login/")
 def dashboard(request):
-    end = _display_date()
-    start = date(end.year, 1, 1)
-    report = profit_and_loss(start, end)
-    totals = report["totals"]
-    raw = account_balances(end=end)
-    # Bank/cash balances only: exclude credit cards, receivables, equipment, etc.
-    bank_accounts = Account.objects.filter(
-        account_type="asset", is_active=True
-    ).filter(number__startswith="10")
-    bank_total = sum((raw.get(a.pk, Decimal("0.00")) for a in bank_accounts), Decimal("0.00"))
-    recent = JournalEntry.objects.filter(status="posted").order_by("-date", "-pk")[:6]
-    return render(request, "accounting/dashboard.html", {
-        "as_of": end, "period_start": start,
-        "bank_total": bank_total,
-        "income_total": totals["income"] + totals["other_income"],
-        "expense_total": totals["expense"] + totals["cogs"] + totals["other_expense"],
-        "net_profit": report["net_profit"], "recent": recent,
-        "test_dates_ahead": end > timezone.localdate(),
+    from .date_ranges import DashboardDates,working_year
+    from .import_preview import eligible_import_accounts
+    from accounting_imports.models import ImportRow
+    from .models import JournalEntry
+    defaults={"year":working_year(),"preset":"ytd"}
+    form=DashboardDates(request.GET if request.GET else defaults)
+    if not form.is_valid():
+        return render(request,"accounting/dashboard.html",{"date_form":form})
+    start,end=form.cleaned_data["start"],form.cleaned_data["end"]
+    form=DashboardDates({**form.cleaned_data,"start":start.isoformat(),"end":end.isoformat()})
+    report=profit_and_loss(start,end)
+    totals=report["totals"]
+    raw=account_balances(end=end)
+    financial=list(eligible_import_accounts())
+    cash=list(Account.objects.filter(number="1001",account_type="asset",is_active=True).exclude(pk__in=[a.pk for a in financial]))
+    balances=[{"account":a,"amount":raw.get(a.pk,Decimal("0.00"))*(1 if a.account_type=="asset" else -1)} for a in cash+financial]
+    bank_total=sum((b["amount"] for b in balances if b["account"].account_type=="asset"),Decimal("0.00"))
+    recent=JournalEntry.objects.filter(status="posted",date__range=(start,end)).order_by("-date","-pk")[:6]
+    return render(request,"accounting/dashboard.html",{
+        "date_form":form,"as_of":end,"period_start":start,"bank_total":bank_total,
+        "income_total":totals["income"]+totals["other_income"],
+        "expense_total":totals["expense"]+totals["cogs"]+totals["other_expense"],
+        "net_profit":report["net_profit"],"recent":recent,"financial_balances":balances,
+        "test_dates_ahead":end>timezone.localdate(),
+        "pending_count":ImportRow.objects.filter(status__in=(ImportRow.PENDING,ImportRow.REVIEWED),transaction_date__range=(start,end)).count(),
+        "period_label":dict(form.fields["preset"].choices)[form.data["preset"]],
     })
 
 
