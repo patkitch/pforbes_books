@@ -88,3 +88,35 @@ class PlaidSandboxTests(TestCase):
         self.assertEqual(compare([t])[0]["status"],"Pending — wait for settlement")
         self.assertEqual(ImportRow.objects.count(),1)
         self.assertFalse(JournalEntry.objects.exists())
+
+    def test_pending_replacement_and_repeat(self):
+        item=self.connect()
+        pending=dict(account_id="a",transaction_id="pending",date="2026-11-25",name="Shop",amount=15,iso_currency_code="USD",pending=True)
+        posted=dict(pending,transaction_id="posted",pending=False,pending_transaction_id="pending",amount=16)
+        page=dict(added=[pending],modified=[],removed=[],next_cursor="first",has_more=False)
+        with patch.object(service,"call",return_value=page):service.sync()
+        page=dict(added=[posted],modified=[],removed=[],next_cursor="second",has_more=False)
+        with patch.object(service,"call",return_value=page):
+            service.sync()
+            service.sync()
+        self.assertEqual(PlaidSandboxTransaction.objects.count(),2)
+        self.assertTrue(PlaidSandboxTransaction.objects.get(external_id="pending").removed)
+        self.assertEqual(PlaidSandboxTransaction.objects.get(external_id="posted").amount,Decimal("-16"))
+        self.assertFalse(ImportRow.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+
+    def test_checking_cannot_map_to_savings(self):
+        a=self.connect().accounts.get()
+        savings=Account.objects.create(number="1003",name="Savings",account_type="asset")
+        with self.assertRaises(api.PlaidError):service.map_account(a.pk,savings.pk)
+
+    def test_bad_change_rolls_back_all_pages(self):
+        item=self.connect()
+        good=dict(account_id="a",transaction_id="t",date="2026-11-25",name="Shop",amount=15,iso_currency_code="USD",pending=False)
+        bad=dict(good,transaction_id="bad",amount="NaN")
+        page=dict(added=[good,bad],modified=[],removed=[],next_cursor="first",has_more=False)
+        with patch.object(service,"call",return_value=page):
+            with self.assertRaises(api.PlaidError):service.sync()
+        item.refresh_from_db()
+        self.assertEqual(item.cursor,"")
+        self.assertFalse(PlaidSandboxTransaction.objects.exists())

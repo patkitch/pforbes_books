@@ -8,7 +8,8 @@ from django.shortcuts import render,redirect
 from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError
-from django.db.models import Max
+from django.db.models import Max,Count
+from django.core.paginator import Paginator
 from accounting.import_preview import eligible_import_accounts
 from .models import PlaidSandboxItem,PlaidSandboxTransaction,ImportRow
 from . import plaid_client as api,plaid_service as service
@@ -42,10 +43,13 @@ def dashboard(request):
     dates=dict(ImportRow.objects.filter(batch__undone_at__isnull=True).values("account_id").annotate(last=Max("transaction_date")).values_list("account_id","last"))
     for a in ledger:a.last_csv=dates.get(a.pk)
     accounts=list(item.accounts.order_by("name")) if item else []
-    rows=PlaidSandboxTransaction.objects.filter(account__item=item).select_related("account").order_by("-date","-pk")[:50] if item else []
+    query=PlaidSandboxTransaction.objects.filter(account__item=item) if item else PlaidSandboxTransaction.objects.none()
+    totals=dict(total=query.count(),settled=query.filter(pending=False,removed=False).count(),pending=query.filter(pending=True,removed=False).count(),removed=query.filter(removed=True).count())
+    page=Paginator(query.select_related("account").order_by("-date","-pk"),50).get_page(request.GET.get("page"))
+    rows=list(page.object_list)
     from .plaid_comparison import compare
     comparisons=compare(rows)
-    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,ready=api.configured(),error=error,result=result))
+    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,page=page,totals=totals,ready=api.configured(),error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")
