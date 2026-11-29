@@ -331,3 +331,13 @@ class PlaidProductionTransaction(models.Model):
     removed = models.BooleanField(default=False)
     pending_transaction_id = models.CharField(max_length=255,blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class PlaidProductionDecision(models.Model):
+    source = models.OneToOneField(PlaidProductionTransaction,on_delete=models.PROTECT,related_name="decision")
+    import_row = models.OneToOneField(ImportRow,on_delete=models.PROTECT,null=True,blank=True,related_name="plaid_production_decision")
+    action = models.CharField(max_length=20)
+    snapshot = models.JSONField()
+    reason = models.CharField(max_length=500)
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)

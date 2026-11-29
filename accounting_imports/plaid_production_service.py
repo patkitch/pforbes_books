@@ -67,6 +67,8 @@ def map_account(pk,ledger_id,start,verified_mask):
         raise PlaidError("Verify the actual account's last four digits.")
     if not isinstance(start,date):raise PlaidError("Choose an explicit import start date.")
     if item.accounts.filter(ledger_account_id=ledger_id).exclude(pk=pk).exists():raise PlaidError("Ledger account already mapped.")
+    from .models import PlaidProductionDecision
+    if PlaidProductionDecision.objects.filter(source__account=a).exists() and (a.ledger_account_id!=ledger_id or a.start_date!=start):raise PlaidError("Mapping and start date locked after review.")
     a.ledger_account_id=ledger_id
     a.start_date=start
     a.save(update_fields=["ledger_account_id","start_date"])

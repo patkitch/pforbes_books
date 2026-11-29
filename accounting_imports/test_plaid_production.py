@@ -101,3 +101,50 @@ class ProductionRetrievalTests(ProductionIsolationTests):
         item.refresh_from_db()
         self.assertEqual(item.cursor,"")
         self.assertFalse(PlaidProductionTransaction.objects.exists())
+
+
+class ProductionReviewTests(ProductionRetrievalTests):
+    def source(self):
+        from datetime import date
+        from .models import PlaidProductionTransaction
+        from . import plaid_production_service as service
+        a=self.connect_and_refresh().accounts.get()
+        service.map_account(a.pk,self.ledger.pk,date(2026,11,1),"1234")
+        return PlaidProductionTransaction.objects.create(account=a,external_id="test-review",date=date(2026,11,25),description="Shop",amount=-15,currency="USD")
+    def test_accept_stages_only_once(self):
+        from .plaid_production_review import preview,decide
+        from .models import ImportRow
+        from accounting.models import JournalEntry
+        t=self.source()
+        t.refresh_from_db()
+        token=preview(t,self.actor)["token"]
+        decision=decide(token,"accept","Verified new",self.actor)
+        self.assertEqual(decision.import_row.status,ImportRow.PENDING)
+        self.assertEqual(decision.import_row.source_details["source_format"],"plaid_production")
+        with self.assertRaises(PlaidError):decide(token,"accept","Repeat",self.actor)
+        self.assertEqual(ImportRow.objects.count(),1)
+        self.assertFalse(JournalEntry.objects.exists())
+    def test_duplicate_links_existing_row(self):
+        from .plaid_production_review import preview,decide
+        from .models import ImportRow,ImportBatch
+        t=self.source()
+        t.refresh_from_db()
+        batch=ImportBatch.objects.create(account_id=self.ledger.pk,filename="test.csv")
+        row=ImportRow.objects.create(batch=batch,account_id=self.ledger.pk,transaction_date=t.date,description="Shop",amount=t.amount,fingerprint="test")
+        p=preview(t,self.actor)
+        self.assertEqual(p["state"],"Possible duplicate")
+        with self.assertRaises(PlaidError):decide(p["token"],"accept","Unsafe",self.actor)
+        d=decide(p["token"],"duplicate","Verified same transaction",self.actor,row.pk)
+        self.assertEqual(d.import_row_id,row.pk)
+        self.assertEqual(ImportRow.objects.count(),1)
+    def test_modified_source_flags_without_altering_import(self):
+        from .plaid_production_review import preview,decide
+        from decimal import Decimal
+        t=self.source()
+        t.refresh_from_db()
+        d=decide(preview(t,self.actor)["token"],"accept","Verified",self.actor)
+        t.amount=Decimal("-20")
+        t.save()
+        self.assertEqual(preview(t,self.actor)["state"],"Source changed — investigate")
+        d.import_row.refresh_from_db()
+        self.assertEqual(d.import_row.amount,Decimal("-15"))

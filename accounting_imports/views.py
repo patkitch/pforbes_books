@@ -37,6 +37,10 @@ def _fingerprint(row):
 @transaction.atomic
 def stage_rows(account, filename, rows, actor=None):
     """Deduplicate per account while retaining legitimate identical rows in one statement."""
+    Account.objects.select_for_update().get(pk=account.pk)
+    from .models import PlaidProductionDecision
+    if PlaidProductionDecision.objects.filter(source__account__ledger_account_id=account.pk,action="accept").exists():
+        raise ValueError("Plaid imports already exist for this account. CSV overlap must be reviewed before further CSV uploads.")
     summary=dict(getattr(rows,"summary",{}))
     if summary and getattr(rows,"statement_period",None):
         summary.update(rows.statement_period)
@@ -90,9 +94,13 @@ def bank_upload(request):
             warning = ", ".join(str(a) for a in Account.objects.filter(pk__in=other_ids))
             if other_ids and not warning:
                 warning = "another financial account"
-            _, added, skipped = stage_rows(
-                form.cleaned_data["account"], upload.name, rows, request.user
-            )
+            try:
+                _, added, skipped = stage_rows(
+                    form.cleaned_data["account"], upload.name, rows, request.user
+                )
+            except ValueError as exc:
+                form.add_error("file",str(exc))
+                return form,None
             result = {"added": added, "skipped": skipped, "summary": getattr(rows, "summary", {}), "cross_account_warning": warning}
             form = ImportPreviewForm()
     return form, result
