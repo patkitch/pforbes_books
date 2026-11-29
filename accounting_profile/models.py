@@ -101,3 +101,37 @@ class StatementReview(models.Model):
     evidence = models.TextField()
     actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TaxJurisdictionRate(models.Model):
+    """Immutable, verified version of a jurisdiction's combined tax rate."""
+    state = models.CharField(max_length=2,choices=[("KS","Kansas"),("MO","Missouri")])
+    county = models.CharField(max_length=100)
+    city = models.CharField(max_length=100,blank=True)
+    code = models.CharField(max_length=40)
+    special_district = models.CharField(max_length=160,blank=True)
+    effective_from = models.DateField()
+    state_rate = models.DecimalField(max_digits=7,decimal_places=4)
+    county_rate = models.DecimalField(max_digits=7,decimal_places=4)
+    city_rate = models.DecimalField(max_digits=7,decimal_places=4)
+    district_rate = models.DecimalField(max_digits=7,decimal_places=4)
+    evidence = models.TextField()
+    verified_by = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    verified_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["state","code","effective_from"],name="unique_tax_rate_version")]
+        ordering=["state","county","city","code","-effective_from"]
+    @property
+    def combined(self):
+        return self.state_rate+self.county_rate+self.city_rate+self.district_rate
+    def __str__(self):
+        return f"{self.code} — {self.city or 'Unincorporated'}, {self.county}, {self.state} ({self.combined}% from {self.effective_from})"
+
+class TaxSaleAllocation(models.Model):
+    """Verified reporting classification; never creates another journal."""
+    journal_id = models.PositiveBigIntegerField(unique=True)
+    rate = models.ForeignKey(TaxJurisdictionRate,on_delete=models.PROTECT,null=True,blank=True)
+    snapshot = models.JSONField()
+    evidence = models.TextField()
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)

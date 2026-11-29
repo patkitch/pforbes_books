@@ -4,7 +4,7 @@ from accounting_profile import views as business_profile_views, accounting_setti
 from accounting_contacts import views as contact_views, quick_views
 from . import home_views, views, split_views, report_views, report_exports, owner_views, money_views, correction_views, reclassify, journal_views, trial_views, sales_tax, sales_tax_sales, import_preview
 
-from . import opening_balances,period_views,reconciliation
+from . import opening_balances,period_views,reconciliation,tax_directory
 from .sales_payout_report import sales_payout_report
 
 from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views, tax_review
@@ -21,6 +21,7 @@ urlpatterns = [
     path("business-profile/", business_profile_views.business_profile, name="business_profile"),
     path("reports/", home_views.reports_index, name="reports_index"),
     path("reports/sales-payouts/", sales_payout_report, name="sales_payout_report"),
+    path("business-profile/tax-jurisdictions/",tax_directory.directory,name="tax_directory"),
     path("sales-tax/", sales_tax.tax_dashboard, name="sales_tax"),
     path("imports/posting/", posting_views.center, name="posting_center"),
     path("imports/preview/", import_preview.preview, name="import_preview"),
