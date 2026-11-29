@@ -255,7 +255,7 @@ class PlaidSandboxAccount(models.Model):
     kind = models.CharField(max_length=40)
     subtype = models.CharField(max_length=40, blank=True)
     currency = models.CharField(max_length=10, blank=True)
-    ledger_account = models.OneToOneField("accounting.Account", on_delete=models.PROTECT, null=True, blank=True)
+    ledger_account_id = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
 
 
 class PlaidSandboxTransaction(models.Model):

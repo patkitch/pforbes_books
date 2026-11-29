@@ -41,9 +41,11 @@ def dashboard(request):
     ledger=list(eligible_import_accounts().filter(children__isnull=True))
     dates=dict(ImportRow.objects.filter(batch__undone_at__isnull=True).values("account_id").annotate(last=Max("transaction_date")).values_list("account_id","last"))
     for a in ledger:a.last_csv=dates.get(a.pk)
-    accounts=list(item.accounts.select_related("ledger_account").order_by("name")) if item else []
+    accounts=list(item.accounts.order_by("name")) if item else []
     rows=PlaidSandboxTransaction.objects.filter(account__item=item).select_related("account").order_by("-date","-pk")[:50] if item else []
-    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,ready=api.configured(),error=error,result=result))
+    from .plaid_comparison import compare
+    comparisons=compare(rows)
+    return render(request,"accounting/plaid_sandbox.html",dict(item=item,accounts=accounts,ledger=ledger,rows=rows,comparisons=comparisons,ready=api.configured(),error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")

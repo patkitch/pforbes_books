@@ -33,17 +33,17 @@ def map_account(pk,ledger_id):
     item=PlaidSandboxItem.objects.select_for_update().get(pk=1)
     account=item.accounts.get(pk=pk)
     if not ledger_id:
-        account.ledger_account=None
+        account.ledger_account_id=None
     else:
         target=eligible_import_accounts().filter(pk=ledger_id,children__isnull=True).first()
         if not target:raise PlaidError("Select an active bank or credit card account.")
         if account.kind not in ("depository","credit") or (account.kind=="credit")!=(target.account_type=="liability"):
             raise PlaidError("Bank accounts must map to bank accounts and credit cards to credit cards.")
         if account.currency!="USD":raise PlaidError("Only USD accounts may be mapped.")
-        if PlaidSandboxAccount.objects.filter(ledger_account=target).exclude(pk=pk).exists():
+        if PlaidSandboxAccount.objects.filter(ledger_account_id=target.pk).exclude(pk=pk).exists():
             raise PlaidError("This ledger account is already mapped.")
-        account.ledger_account=target
-    account.save(update_fields=["ledger_account"])
+        account.ledger_account_id=target.pk
+    account.save(update_fields=["ledger_account_id"])
 
 def collect_pages(token,original):
     for attempt in range(2):

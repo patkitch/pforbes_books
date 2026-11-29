@@ -69,3 +69,22 @@ class PlaidSandboxTests(TestCase):
         self.assertEqual(self.client.get(reverse("accounting:plaid_link_token")).status_code,405)
         self.client.logout()
         self.assertEqual(self.client.get(reverse("accounting:plaid_dashboard")).status_code,302)
+
+    def test_comparison_is_read_only_and_account_specific(self):
+        from datetime import date
+        from .models import ImportBatch
+        from .plaid_comparison import compare
+        item=self.connect()
+        a=item.accounts.get()
+        service.map_account(a.pk,self.bank.pk)
+        a.refresh_from_db()
+        batch=ImportBatch.objects.create(account_id=self.bank.pk,filename="test.csv")
+        ImportRow.objects.create(batch=batch,account_id=self.bank.pk,transaction_date=date(2026,11,25),description="Example",amount=-15,fingerprint="test",status="excluded")
+        t=PlaidSandboxTransaction.objects.create(account=a,external_id="t",date=date(2026,11,25),description="Example",amount=-15,currency="USD")
+        result=compare([t])[0]
+        self.assertEqual(result["status"],"Exact-looking match — verify")
+        self.assertEqual(len(result["matches"]),1)
+        t.pending=True
+        self.assertEqual(compare([t])[0]["status"],"Pending — wait for settlement")
+        self.assertEqual(ImportRow.objects.count(),1)
+        self.assertFalse(JournalEntry.objects.exists())

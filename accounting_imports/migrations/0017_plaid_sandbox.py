@@ -6,7 +6,6 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounting_imports","0016_woo_tax_review"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ("accounting","0001_initial"),
     ]
     operations = [
         migrations.CreateModel(name="PlaidSandboxItem",fields=[
@@ -27,7 +26,7 @@ class Migration(migrations.Migration):
             ("subtype",models.CharField(max_length=40,blank=True)),
             ("currency",models.CharField(max_length=10,blank=True)),
             ("item",models.ForeignKey(on_delete=django.db.models.deletion.CASCADE,related_name="accounts",to="accounting_imports.plaidsandboxitem")),
-            ("ledger_account",models.OneToOneField(on_delete=django.db.models.deletion.PROTECT,null=True,blank=True,to="accounting.account")),
+            ("ledger_account_id",models.PositiveBigIntegerField(null=True,blank=True,unique=True)),
         ]),
         migrations.CreateModel(name="PlaidSandboxTransaction",fields=[
             ("id",models.BigAutoField(auto_created=True,primary_key=True,serialize=False,verbose_name="ID")),
