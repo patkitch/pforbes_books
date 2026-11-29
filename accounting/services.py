@@ -18,6 +18,9 @@ def post_entry(entry_id, *, actor=None):
     Other callers must not update posted lines directly; service/API permissions
     and immutable-posted-entry enforcement remain before production.
     """
+    from django.conf import settings
+    if getattr(settings,"ACCOUNTING_HOSTED_READ_ONLY",False):
+        raise ValidationError("Journal posting disabled during hosted bank rehearsal.")
     entry = JournalEntry.objects.select_for_update().get(pk=entry_id)
     if entry.status != "draft":
         raise ValidationError("Only draft entries can be posted.")

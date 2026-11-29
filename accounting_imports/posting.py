@@ -42,6 +42,8 @@ def account(pk,types):
     return a
 
 def bank_account(row):
+    from .plaid_posting_guard import assert_current
+    assert_current(row)
     if not eligible_import_accounts().filter(pk=row.account_id).exists():
         fail("Invalid imported financial account.")
     return account(row.account_id,("asset","liability"))
@@ -405,6 +407,9 @@ def build(key,cfg,locked=False):
     fail("Unknown source.")
 
 def write(plan,actor):
+    from .plaid_posting_guard import assert_current
+    for row in plan.rows:
+        assert_current(row,lock=True)
     plan.check()
     entry=JournalEntry.objects.create(date=plan.day,payee=(plan.customer.name if plan.customer else plan.vendor.name if plan.vendor else "")[:200],description=plan.label[:255],memo=plan.memo,source=SOURCE,source_reference=plan.key,created_by=actor)
     for a,d,c in plan.lines:

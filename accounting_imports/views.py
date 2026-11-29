@@ -270,7 +270,8 @@ def batch_history(request):
 def undo_batch(request, pk):
     batch = get_object_or_404(ImportBatch.objects.select_for_update(), pk=pk)
     rows = list(batch.rows.select_for_update().order_by("pk"))
-    allowed = _undo_allowed(batch, rows)
+    from .models import PlaidProductionDecision
+    allowed = _undo_allowed(batch, rows) and not PlaidProductionDecision.objects.filter(import_row__batch=batch).exists()
     if request.method == "POST":
         if not allowed or request.POST.get("confirm") != "yes":
             return HttpResponseBadRequest("Undo not permitted. Only untouched pending imports can be undone.")

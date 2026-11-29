@@ -1,0 +1,9 @@
+# Hosted accounting rehearsal (not operational deployment)
+
+Do not deploy until local acceptance, database restore verification, dependency security review, and user approval. Use a new App Platform service and a dedicated PostgreSQL database **pforbes_accounting_rehearsal** with its own least-privilege role of the same name. The role must not have access to existing application databases. Never reuse the ops application or its DATABASE_URL. Configure Django settings module config.settings_accounting_hosted. No accounting journal posting is permitted in this configuration.
+
+Required secret environment variables: ACCOUNTING_DATABASE_URL, ACCOUNTING_SECRET_KEY (strong unique secret), later PLAID_CLIENT_ID, PLAID_PRODUCTION_SECRET, PLAID_PRODUCTION_ENCRYPTION_KEY (unique Fernet key, securely backed up). Nonsecret: ACCOUNTING_HOSTED_REHEARSAL=yes, ACCOUNTING_HOST (dedicated HTTPS host). Keep PLAID_PRODUCTION_ENABLED unset until HTTPS, login, OAuth callback allowlist and database isolation have been verified. Set PLAID_PRODUCTION_REDIRECT_URI to https://<dedicated-host>/accounting/imports/plaid-production/oauth/. Register exact URI in Plaid dashboard. Only then consider enabling with explicit user approval.
+
+Use server-side database sessions. Confirm proxy strips untrusted forwarded headers, enforce HTTPS, private staff login, secure cookies, no public financial routes. Check migrations on the dedicated database only; accounting core migration/initialization and restore procedure must be verified before deployment. Do not copy local test journals into official 2027 ledger. Keep real bank Item/token persistent; avoid reconnecting on transient errors.
+
+This is a preliminary settings module, not a tested DigitalOcean deployment specification. No live connection, automatic sync, or journal posting is authorized.

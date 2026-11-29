@@ -14,7 +14,9 @@ from .stripe_groups import active_group
 
 def eligible(row):
     from accounting.period_controls import period_is_locked
-    return (not period_is_locked(row.transaction_date) and row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
+    from .plaid_posting_guard import current
+    from django.conf import settings
+    return (not getattr(settings,"ACCOUNTING_HOSTED_READ_ONLY",False) and current(row) and not period_is_locked(row.transaction_date) and row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
         and not row.batch.undone_at and not row_posted(row.pk)
         and not active_match(row.pk).exists() and not active_payout(row.pk)
         and not active_stripe_payout(row.pk) and not active_group(row.pk)
@@ -57,6 +59,8 @@ def match_existing(request, pk):
             entry=JournalEntry.objects.select_for_update().get(pk=entry_id)
             if not eligible(row) or entry.pk not in {e.pk for e in candidates(row)}:
                 raise ValidationError("Entry no longer matches or has already been consumed.")
+            from .plaid_posting_guard import assert_current
+            assert_current(row,lock=True)
             row.review_data={**row.review_data,"matched_journal":entry.pk,"matched_by":request.user.pk}
             row.status=ImportRow.POSTED
             row.save(update_fields=["review_data","status"])
