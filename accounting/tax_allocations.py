@@ -57,6 +57,13 @@ class AllocationForm(forms.Form):
     def __init__(self,*args,entry,**kwargs):
         super().__init__(*args,**kwargs)
         self.entry=entry
+        # Hidden taxable-only controls can still be submitted by a browser
+        # without JavaScript. Discard those irrelevant inputs for a non-taxable
+        # classification, but always validate actual posted tax in clean().
+        if self.is_bound and self.data.get("treatment")=="nontaxable":
+            self.data=self.data.copy()
+            for key in ("rate","taxable","state_tax","county_tax","city_tax","district_tax","evidence"):
+                self.data[key]=""
         self.fields["rate"].queryset=TaxJurisdictionRate.objects.filter(effective_from__lte=entry.date)
     def clean(self):
         d=super().clean()
