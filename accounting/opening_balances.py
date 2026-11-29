@@ -50,6 +50,7 @@ def eligibility():
 def establish(data,actor):
     # Serialize competing conversion requests using the account rows and unique source key.
     active={a.pk:a for a in accounts().select_for_update()}
+    ensure_open_period(START,lock=True)
     eligibility()
     lines=data["lines"]
     if any(pk not in active for pk,d,c in lines) or len({pk for pk,d,c in lines})!=len(lines):

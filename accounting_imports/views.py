@@ -205,6 +205,8 @@ def inbox(request):
 @transaction.atomic
 def change_status(request, pk):
     row = get_object_or_404(ImportRow.objects.select_for_update(), pk=pk)
+    from accounting.period_controls import period_is_locked
+    if period_is_locked(row.transaction_date):return HttpResponseBadRequest("Accounting period is locked; reopen before changing source status.")
     from .posting import row_posted
     if row_posted(row.pk):
         return HttpResponseBadRequest("Posted source is locked; use journal correction.")
@@ -273,7 +275,8 @@ def exclusion_allowed(row):
     from .posting import row_posted
     from .stripe_groups import active_group
     from .payment_matching import has_documents
-    return (row.status==ImportRow.PENDING and not row.batch.undone_at
+    from accounting.period_controls import period_is_locked
+    return (not period_is_locked(row.transaction_date) and row.status==ImportRow.PENDING and not row.batch.undone_at
         and not row.review_data and not row_posted(row.pk)
         and not active_match(row.pk).exists() and not active_payout(row.pk)
         and not active_stripe_payout(row.pk) and not active_group(row.pk)

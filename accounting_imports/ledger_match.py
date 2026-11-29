@@ -13,7 +13,8 @@ from .stripe_payouts import active_stripe_payout
 from .stripe_groups import active_group
 
 def eligible(row):
-    return (row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
+    from accounting.period_controls import period_is_locked
+    return (not period_is_locked(row.transaction_date) and row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
         and not row.batch.undone_at and not row_posted(row.pk)
         and not active_match(row.pk).exists() and not active_payout(row.pk)
         and not active_stripe_payout(row.pk) and not active_group(row.pk)
@@ -28,9 +29,10 @@ def candidates(row):
     qs = JournalEntry.objects.filter(status="posted", reversed_by_entry__isnull=True,
         date__range=(row.transaction_date-timedelta(days=14),row.transaction_date+timedelta(days=14)),
         lines__account=a, source__in=("manual","manual_journal","manual_split","manual_owner","manual_movement","manual_sales_tax","sales_tax_sale","sales_tax"))
+    from accounting.period_controls import period_is_locked
     result=[]
     for e in qs.distinct().prefetch_related("lines__account"):
-        if e.pk in used_ids or hasattr(e,"reverses_entry"):
+        if period_is_locked(e.date) or e.pk in used_ids or hasattr(e,"reverses_entry"):
             continue
         lines=[l for l in e.lines.all() if l.account_id==a.pk]
         if len(lines)==1 and lines[0].debit-lines[0].credit==row.amount:

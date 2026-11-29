@@ -47,7 +47,7 @@ class FinancialExportTests(TestCase):
             self.assertIn(b"2027-01-31", xml)
 
     def test_balance_sheet_excel_has_matching_totals(self):
-        response = self.client.get(self.url("bs", "xlsx"))
+        response = self.client.get(self.url("bs", "xlsx"), {"as_of":"2027-01-31"})
         self.assertEqual(response.status_code, 200)
         with ZipFile(BytesIO(response.content)) as z:
             xml = z.read("xl/worksheets/sheet1.xml")

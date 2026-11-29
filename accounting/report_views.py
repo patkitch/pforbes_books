@@ -14,11 +14,9 @@ from .reporting import balance_sheet, profit_and_loss
 
 
 def default_report_end():
-    """Use current year unless future-dated local test postings are present."""
-    latest = JournalEntry.objects.filter(status="posted").aggregate(
-        most_recent=Max("date")
-    )["most_recent"]
-    return max(LEDGER_START, timezone.localdate(), latest or LEDGER_START)
+    """Use the configured working year; future test records do not select it."""
+    from .date_ranges import working_year,reference_day
+    return reference_day(working_year(),timezone.localdate())
 
 
 def default_profit_loss_dates():

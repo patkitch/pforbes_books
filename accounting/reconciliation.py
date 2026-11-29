@@ -40,7 +40,10 @@ def snapshot(account,start,end,opening,closing,count):
     excluded=sum(r.status=="excluded" for r in rows)
     before=account_balances(end=start-timedelta(days=1)).get(account.pk,ZERO)*sign
     after=account_balances(end=end).get(account.pk,ZERO)*sign
-    return dict(account=account.pk,start=start.isoformat(),end=end.isoformat(),opening=str(opening),closing=str(closing),movement=str(movement),difference=str(closing-opening-movement),expected_count=count,count=len(rows),pending=pending,posted=posted,excluded=excluded,ledger_opening=str(before),ledger_closing=str(after),rows=[[r.pk,r.status,str(r.amount),r.fingerprint,r.occurrence] for r in rows])
+    from .models import JournalLine
+    ledger_lines=list(JournalLine.objects.filter(account=account,entry__status="posted",entry__date__range=(start,end)).order_by("pk").values_list("pk","entry_id","debit","credit"))
+    ledger_signature=[[pk,jid,str(d),str(c)] for pk,jid,d,c in ledger_lines]
+    return dict(ledger_signature=ledger_signature,account=account.pk,start=start.isoformat(),end=end.isoformat(),opening=str(opening),closing=str(closing),movement=str(movement),difference=str(closing-opening-movement),expected_count=count,count=len(rows),pending=pending,posted=posted,excluded=excluded,ledger_opening=str(before),ledger_closing=str(after),rows=[[r.pk,r.status,str(r.amount),r.fingerprint,r.occurrence] for r in rows])
 
 def complete(s):
     return Decimal(s["difference"])==0 and s["count"]==s["expected_count"] and s["pending"]==0 and s["posted"]+s["excluded"]==s["count"]
@@ -63,7 +66,7 @@ def reconcile(request):
                 if data["user"]!=request.user.pk or request.POST.get("confirm")!="yes": raise ValueError("Explicit confirmation required.")
                 s=data["snapshot"]
                 from datetime import date
-                a=eligible_import_accounts().filter(pk=s["account"]).first()
+                a=eligible_import_accounts().select_for_update().filter(pk=s["account"]).first()
                 if not a: raise ValueError("Account no longer eligible.")
                 start,end=date.fromisoformat(s["start"]),date.fromisoformat(s["end"])
                 list(ImportRow.objects.select_for_update().filter(account_id=a.pk,transaction_date__range=(start,end)).order_by("pk"))

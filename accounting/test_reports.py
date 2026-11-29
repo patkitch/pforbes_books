@@ -81,12 +81,12 @@ class FinancialReportTests(TestCase):
 
     def test_report_pages_render(self):
         self.entry(1, [(self.supplies, "45.50", "0"), (self.visa, "0", "45.50")])
-        response = self.client.get(reverse("accounting:profit_loss"))
+        response = self.client.get(reverse("accounting:profit_loss"), {"start":"2027-01-01","end":"2027-01-31"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Gross profit")
         self.assertContains(response, "5004")
         self.assertContains(response, "45.50")
-        response = self.client.get(reverse("accounting:balance_sheet"))
+        response = self.client.get(reverse("accounting:balance_sheet"), {"as_of":"2027-01-31"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Balance Sheet balances")
         self.assertContains(response, "Accumulated earnings")
