@@ -31,7 +31,7 @@ SESSION_COOKIE_HTTPONLY=True
 SESSION_COOKIE_SAMESITE="Lax"
 SESSION_ENGINE="django.contrib.sessions.backends.db"
 SECURE_HSTS_SECONDS=3600
-SECURE_REFERRER_POLICY="no-referrer"
+SECURE_REFERRER_POLICY="same-origin"
 X_FRAME_OPTIONS="DENY"
 INSTALLED_APPS=[a for a in INSTALLED_APPS if a.startswith("django.contrib.")]
 INSTALLED_APPS += ["accounting.apps.AccountingConfig","accounting_contacts.apps.AccountingContactsConfig","accounting_imports.apps.AccountingImportsConfig","accounting_profile.apps.AccountingProfileConfig"]
@@ -42,3 +42,17 @@ ACCOUNTING_HOSTED_READ_ONLY=True
 # Keep the existing Windows migration history untouched.
 MIGRATION_MODULES={"accounting":"accounting.hosted_migrations"}
 STATIC_URL="/static/"
+
+# Log CSRF rejection reasons without request bodies, cookies or credentials.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"csrf_console": {"class": "logging.StreamHandler"}},
+    "loggers": {
+        "django.security.csrf": {
+            "handlers": ["csrf_console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+    },
+}
