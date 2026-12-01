@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.core.exceptions import ValidationError
@@ -146,3 +146,58 @@ class StripeAPIDatabaseTests(TestCase):
         p=self.stage()
         response=self.client.get(reverse("accounting:stripe_review",args=[p.pk]))
         self.assertFalse(response.context["eligible"])
+
+    @override_settings(STRIPE_API_RECEIPT_APPROVAL_ENABLED=True)
+    def test_approve_saved_api_draft(self):
+        from accounting.models import JournalEntry
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        self.assertEqual(self.client.post(url,self.draft_fields()).status_code,302)
+        self.assertEqual(self.client.post(url,{"action":"receipt","confirm":"yes"}).status_code,302)
+        p.refresh_from_db()
+        receipt=Receipt.objects.get(pk=p.review_data["receipt_id"])
+        self.assertEqual(receipt.amount,Decimal("16.53"))
+        self.assertEqual(receipt.items.get().size,"7 x 9")
+        self.assertEqual(receipt.woo_snapshot["sales_channel"],"phone")
+        self.assertEqual(receipt.woo_snapshot["line_items"][0]["meta_data"][1]["display_value"],"Print only — no mat")
+        self.assertEqual(Customer.objects.count(),1)
+        self.assertIn("locked",classify(p)[0])
+        self.assertFalse(JournalEntry.objects.exists())
+        self.assertEqual(self.client.post(url,{"action":"receipt","confirm":"yes"}).status_code,400)
+        self.assertEqual(Receipt.objects.count(),1)
+
+    @override_settings(STRIPE_API_RECEIPT_APPROVAL_ENABLED=True)
+    def test_walk_in_receipt_without_customer_record(self):
+        self.data.update(customer_name="",customer_email="",method="card_present")
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        fields=self.draft_fields()
+        fields.update(customer_name="",customer_email="",sales_channel="in_person")
+        self.assertEqual(self.client.post(url,fields).status_code,302)
+        self.assertEqual(self.client.post(url,{"action":"receipt","confirm":"yes"}).status_code,302)
+        receipt=Receipt.objects.get()
+        self.assertIsNone(receipt.customer_id)
+        self.assertEqual(receipt.woo_snapshot["billing"]["first_name"],"Walk-in customer")
+        self.assertFalse(Customer.objects.exists())
+
+    @override_settings(STRIPE_API_RECEIPT_APPROVAL_ENABLED=True)
+    def test_approval_blocks_late_woo_order(self):
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        self.assertEqual(self.client.post(url,self.draft_fields()).status_code,302)
+        WooOrderImport.objects.create(source_order_id=123,order_date=datetime(2026,12,1).date(),
+            woo_status="completed",payment_method="stripe",payment_reference="pi_testexample",
+            total=Decimal("16.53"),payload={})
+        self.assertEqual(self.client.post(url,{"action":"receipt","confirm":"yes"}).status_code,400)
+        self.assertFalse(Receipt.objects.exists())
+
+    @override_settings(STRIPE_API_RECEIPT_APPROVAL_ENABLED=True)
+    def test_approval_revalidates_inactive_revenue(self):
+        from accounting.models import Account
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        self.assertEqual(self.client.post(url,self.draft_fields()).status_code,302)
+        Account.objects.filter(number="4013").update(is_active=False)
+        response=self.client.post(url,{"action":"receipt","confirm":"yes"})
+        self.assertContains(response,"Saved draft is no longer valid")
+        self.assertFalse(Receipt.objects.exists())
