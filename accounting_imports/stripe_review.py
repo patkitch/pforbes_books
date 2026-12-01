@@ -59,8 +59,15 @@ class SaleForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if self.payment.source_details.get("source_format") == "stripe_api" and not data.get("sales_channel"):
-            self.add_error("sales_channel", "Select the actual sales channel.")
+        if self.payment.source_details.get("source_format") == "stripe_api":
+            if not data.get("sales_channel"):
+                self.add_error("sales_channel", "Select the actual sales channel.")
+            if data.get("item_type") == "print" and not data.get("finish"):
+                self.add_error("finish", "Select the print finish.")
+            if data.get("item_type") == "print" and not data.get("size"):
+                self.add_error("size", "Enter the print dimensions.")
+            if data.get("item_type") != "print" and data.get("finish"):
+                self.add_error("finish", "Print finish applies only to prints.")
         source_tax = self.payment.source_details.get("tax") if self.payment.source_details.get("source_format") == "stripe_api" else None
         if source_tax is not None and data.get("tax") is not None and data["tax"] != Decimal(source_tax):
             self.add_error("tax", "Sales tax must match the retrieved Stripe amount.")
@@ -115,7 +122,7 @@ def review(request, pk):
             refs |= Q(payment_reference=payment.source_details["payment_intent"])
         from .models import WooOrderImport
         import re
-        api_draft = not WooOrderImport.objects.filter(refs).exists() and not re.search(r"\\border\\s*#?\\s*\\d+|\\bO\\s*#\\d+", payment.description + " " + payment.source_details.get("statement_descriptor", ""), re.I)
+        api_draft = not WooOrderImport.objects.filter(refs).exists() and not re.search(r"\border\s*#?\s*\d+|\bO\s*#\d+", payment.description + " " + payment.source_details.get("statement_descriptor", ""), re.I)
     eligible = label == DIRECT or api_draft
     from .posting import existing
     posted_entry=existing("stripe:"+str(payment.pk))
@@ -128,6 +135,8 @@ def review(request, pk):
         items = source.get("items") or []
         if source.get("tax") is not None:
             initial["tax"] = source["tax"]
+        if source.get("method") == "card_present":
+            initial["sales_channel"] = "in_person"
         if len(items) == 1:
             item = items[0]
             initial["artwork"] = item.get("description", "")
@@ -146,8 +155,8 @@ def review(request, pk):
     action = request.POST.get("action") if request.method=="POST" else ""
     form = SaleForm(request.POST if action=="save" else None, payment=payment, initial=initial)
     if request.method=="POST":
-        if api_locked and (not api_draft or action != "save"):
-            return HttpResponseBadRequest("API staging is locked; only draft details may be saved.")
+        if api_locked and (not api_draft or action not in ("save", "exclude", "restore")):
+            return HttpResponseBadRequest("API staging is locked; only draft review or exclusion is permitted.")
         if receipt or posted_entry:
             return HttpResponseBadRequest("Receipt already created. Sale review is locked.")
         if action=="receipt":
@@ -188,7 +197,7 @@ def review(request, pk):
     history = [{**e,"local_time":datetime.fromisoformat(e["at"]).astimezone(ZoneInfo("America/Chicago")),
         "username":str(users.get(e["by"],"User #{}".format(e["by"])))} for e in payment.review_history]
     if eligible:
-        if api_locked: label="API draft — receipt and posting locked"
+        if api_locked: label="API personal / test — excluded" if current.get("state")=="excluded" else "API draft — receipt and posting locked"
         elif receipt: label="Internal receipt created — not posted"
         elif current.get("state")=="reviewed": label="Direct sale reviewed — not posted"
         elif current.get("state")=="excluded": label="Personal / test — excluded"
