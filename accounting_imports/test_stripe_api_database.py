@@ -84,3 +84,65 @@ class StripeAPIDatabaseTests(TestCase):
         self.assertEqual(response.status_code,400)
         p.refresh_from_db()
         self.assertEqual(p.review_data,{})
+
+    def draft_fields(self):
+        from accounting.models import Account
+        revenue=Account.objects.create(number="4013",name="Art sales",account_type="income")
+        return dict(action="save", customer_name="Test Customer",customer_email="test@example.invalid",
+            artwork="Custom print",item_type="print",size="7 x 9",finish="print_only",
+            sales_channel="phone",quantity="1",unit_price="16.53",shipping="0",tax="0",
+            revenue=str(revenue.pk),confirm="on")
+
+    def test_save_and_edit_draft(self):
+        from accounting.models import JournalEntry
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        fields=self.draft_fields()
+        self.assertEqual(self.client.post(url,fields).status_code,302)
+        p.refresh_from_db()
+        self.assertEqual(p.review_data["state"],"api_draft")
+        self.assertEqual(p.review_data["size"],"7 x 9")
+        self.assertEqual(p.review_data["finish"],"print_only")
+        self.assertEqual(p.review_data["sales_channel"],"phone")
+        fields["size"]="8 x 10"
+        self.assertEqual(self.client.post(url,fields).status_code,302)
+        p.refresh_from_db()
+        self.assertEqual(p.review_data["size"],"8 x 10")
+        self.assertEqual(p.review_history[-1]["previous"]["size"],"7 x 9")
+        self.assertFalse(Receipt.objects.exists())
+        self.assertFalse(Customer.objects.exists())
+        self.assertFalse(JournalEntry.objects.exists())
+
+    def test_wrong_total_rejected(self):
+        p=self.stage()
+        fields=self.draft_fields()
+        fields["unit_price"]="15.53"
+        response=self.client.post(reverse("accounting:stripe_review",args=[p.pk]),fields)
+        self.assertIn("unit_price",response.context["form"].errors)
+        p.refresh_from_db()
+        self.assertEqual(p.review_data,{})
+
+    def test_missing_print_finish_rejected(self):
+        p=self.stage()
+        fields=self.draft_fields()
+        fields["finish"]=""
+        response=self.client.post(reverse("accounting:stripe_review",args=[p.pk]),fields)
+        self.assertIn("finish",response.context["form"].errors)
+
+    def test_exclusion_and_restore(self):
+        p=self.stage()
+        url=reverse("accounting:stripe_review",args=[p.pk])
+        self.assertEqual(self.client.post(url,{"action":"exclude","reason":"Test charge","confirm":"yes"}).status_code,302)
+        p.refresh_from_db()
+        self.assertEqual(p.review_data["state"],"excluded")
+        self.assertIn("locked",classify(p)[0])
+        self.assertEqual(self.client.post(url,{"action":"restore","confirm":"yes"}).status_code,302)
+        p.refresh_from_db()
+        self.assertEqual(p.review_data,{})
+        self.assertEqual([e["action"] for e in p.review_history],["exclude","restore"])
+
+    def test_order_description_blocks_draft(self):
+        self.data["description"]="Order #123"
+        p=self.stage()
+        response=self.client.get(reverse("accounting:stripe_review",args=[p.pk]))
+        self.assertFalse(response.context["eligible"])
