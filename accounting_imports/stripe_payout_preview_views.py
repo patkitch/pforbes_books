@@ -11,6 +11,7 @@ from .stripe_api_client import credentials, get, StripeReadError
 from .stripe_payout_preview import preview_payout
 from .stripe_sales_preview import money
 from .models import StripePaymentImport, WooOrderImport
+from .stripe_bank_candidates import bank_candidates
 
 LOCAL = ZoneInfo("America/Chicago")
 
@@ -58,6 +59,7 @@ def payouts(request):
                 if form.is_valid():
                     result = preview_payout(form.cleaned_data["payout_id"])
                     result["arrival"] = local_date(result["arrival_date"])
+                    result["bank_candidates"] = bank_candidates(result)
                     for item in result["items"]:
                         if not item["charge"]:
                             item["association"] = {"hold":"Minimum balance hold — retained funds, not expense", "release":"Minimum balance release — returned funds, not revenue"}.get(item["category"], "Adjustment — separate review required")
