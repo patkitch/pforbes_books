@@ -60,7 +60,7 @@ def payouts(request):
                     result["arrival"] = local_date(result["arrival_date"])
                     for item in result["items"]:
                         if not item["charge"]:
-                            item["association"] = "Adjustment — separate review required"
+                            item["association"] = {"hold":"Minimum balance hold — retained funds, not expense", "release":"Minimum balance release — returned funds, not revenue"}.get(item["category"], "Adjustment — separate review required")
                             continue
                         payment = StripePaymentImport.objects.filter(charge_id=item["source"]).first()
                         orders = list(WooOrderImport.objects.filter(payment_reference=item["source"]).values_list("source_order_id",flat=True)[:3])
