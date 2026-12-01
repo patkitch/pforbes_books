@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
+from django.conf import settings
 from django.db import transaction
 from accounting_contacts.models import Customer, Receipt, ReceiptItem
 from accounting.models import Account
@@ -10,14 +11,28 @@ from .stripe_imports import classify
 
 
 @transaction.atomic
-def create_receipt(payment):
+def create_receipt(payment, *, approve_api=False):
     payment = StripePaymentImport.objects.select_for_update().get(pk=payment.pk)
-    if classify(payment)[0] != "Possible direct sale — review required" or payment.review_data.get("state") != "reviewed":
+    api = bool(payment.source_details.get("api_preview_only"))
+    if api:
+        from .stripe_api_staging import eligible_direct_draft
+        if not (approve_api and getattr(settings, "STRIPE_API_RECEIPT_APPROVAL_ENABLED", False) and eligible_direct_draft(payment) and payment.review_data.get("state") == "api_draft"):
+            raise ValidationError("API receipt approval is locked or the draft is ineligible.")
+    elif classify(payment)[0] != "Possible direct sale — review required" or payment.review_data.get("state") != "reviewed":
         raise ValidationError("Only a reviewed direct business sale can create a receipt.")
     data = payment.review_data
     existing = Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).first()
     if existing:
         return existing, False
+    if api:
+        # Revalidate the complete persisted draft with the same form rules used on save.
+        from .stripe_review import SaleForm
+        form = SaleForm({**data, "confirm": True}, payment=payment)
+        if not form.is_valid():
+            raise ValidationError("Saved draft is no longer valid. Review the sale again.")
+        from zoneinfo import ZoneInfo
+        if data.get("sale_date") != payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date().isoformat():
+            raise ValidationError("Saved sale date does not match the payment.")
     try:
         qty = int(data["quantity"])
         price, shipping, tax = (Decimal(data[k]) for k in ("unit_price","shipping","tax"))
@@ -41,9 +56,10 @@ def create_receipt(payment):
     selected = data.get("customer")
     if selected and (not matches or matches[0].pk != selected):
         raise ValidationError("Selected customer no longer matches the verified email.")
-    if not email and not selected:
+    anonymous = api and data.get("sales_channel") == "in_person" and not email and not selected
+    if not email and not selected and not anonymous:
         raise ValidationError("A verified customer email is required for direct Stripe receipt creation.")
-    customer = matches[0] if matches else Customer.objects.create(
+    customer = None if anonymous else matches[0] if matches else Customer.objects.create(
         name=data["customer_name"],email=email,**{k:data.get(k,"") for k in
         ("billing_address1","billing_city","billing_state","billing_postal_code","billing_country")})
     # Immutable receipt snapshot uses existing receipt display fields. No Woo order is fabricated.
@@ -56,8 +72,8 @@ def create_receipt(payment):
                 "city":data.get("billing_city",""),"state":data.get("billing_state",""),"postcode":data.get("billing_postal_code",""),
                 "country":data.get("billing_country","")},
             "line_items":[{"name":data["artwork"],"quantity":qty,"subtotal":str(qty*price),"total":str(qty*price),
-                "meta_data":[{"display_key":"Size","display_value":data.get("size","")}]}],
-            "meta_data":[{"key":"_stripe_fee","value":str(payment.fee)},{"key":"_stripe_net","value":str(payment.gross-payment.fee)}]})
+                "meta_data":[{"display_key":"Size","display_value":data.get("size","")},{"display_key":"Finish","display_value":{"print_only":"Print only — no mat","matted":"Matted print","framed":"Framed print"}.get(data.get("finish"),"")}]}],
+            "sales_channel":data.get("sales_channel",""), "meta_data":[{"key":"_stripe_fee","value":str(payment.fee)},{"key":"_stripe_net","value":str(payment.gross-payment.fee)}]})
     receipt.full_clean()
     receipt.save()
     item=ReceiptItem(receipt=receipt,artwork_title=data["artwork"],item_type=data["item_type"],
