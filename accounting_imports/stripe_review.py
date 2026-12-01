@@ -4,6 +4,7 @@ from datetime import datetime
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.contrib import messages
+from django.conf import settings
 from django.views.decorators.cache import never_cache
 from zoneinfo import ZoneInfo
 from django import forms
@@ -122,6 +123,7 @@ def review(request, pk):
     from .stripe_api_staging import eligible_direct_draft
     api_draft = eligible_direct_draft(payment)
     eligible = label == DIRECT or api_draft
+    api_can_approve = api_draft and getattr(settings, "STRIPE_API_RECEIPT_APPROVAL_ENABLED", False) and payment.review_data.get("state") == "api_draft"
     from .posting import existing
     posted_entry=existing("stripe:"+str(payment.pk))
     current = payment.review_data
@@ -153,7 +155,7 @@ def review(request, pk):
     action = request.POST.get("action") if request.method=="POST" else ""
     form = SaleForm(request.POST if action=="save" else None, payment=payment, initial=initial)
     if request.method=="POST":
-        if api_locked and (not api_draft or action not in ("save", "exclude", "restore")):
+        if api_locked and (not api_draft or action not in ("save", "exclude", "restore") and not (action == "receipt" and api_can_approve)):
             return HttpResponseBadRequest("API staging is locked; only draft review or exclusion is permitted.")
         if receipt or posted_entry:
             return HttpResponseBadRequest("Receipt already created. Sale review is locked.")
@@ -161,7 +163,7 @@ def review(request, pk):
             if request.POST.get("confirm")!="yes":
                 return HttpResponseBadRequest("Confirm receipt creation.")
             try:
-                receipt, created = create_receipt(payment)
+                receipt, created = create_receipt(payment, approve_api=True) if api_locked else create_receipt(payment)
             except ValidationError as exc:
                 receipt_error = "; ".join(exc.messages)
             else:
@@ -201,5 +203,5 @@ def review(request, pk):
         elif current.get("state")=="excluded": label="Personal / test — excluded"
     if posted_entry:
         label="Posted — journal #"+str(posted_entry.pk)
-    return render(request,"accounting_imports/stripe_review.html",{"api_locked":api_locked,"posted_entry":posted_entry,"payment":payment,"form":form,"eligible":eligible,
+    return render(request,"accounting_imports/stripe_review.html",{"api_can_approve":api_can_approve,"api_locked":api_locked,"posted_entry":posted_entry,"payment":payment,"form":form,"eligible":eligible,
         "label":label,"review":current,"net":payment.gross-payment.fee,"history":history,"receipt":receipt,"receipt_error":receipt_error,"gross_cents":int(payment.gross*100)})
