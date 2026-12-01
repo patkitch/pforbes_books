@@ -69,4 +69,7 @@ def preview_charge(charge_id):
             "charge_id": charge_id, "payment_intent": intent,
             "customer_name": ((session or {}).get("customer_details") or {}).get("name") or (charge.get("billing_details") or {}).get("name") or "",
             "customer_email": ((session or {}).get("customer_details") or {}).get("email") or (charge.get("billing_details") or {}).get("email") or "",
-            "description": charge.get("description") or ""}
+            "description": charge.get("description") or "",
+            "created": charge.get("created"), "customer_reference": charge.get("customer") or "",
+            "metadata": {k: (charge.get("metadata") or {}).get(k, "") for k in ("order_id", "site_url")},
+            "statement_descriptor": charge.get("statement_descriptor") or charge.get("calculated_statement_descriptor") or ""}
