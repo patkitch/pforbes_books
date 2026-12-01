@@ -33,7 +33,7 @@ def list_all(path, **params):
 def preview_charge(charge_id):
     if not re.fullmatch(r"ch_[A-Za-z0-9_]+", charge_id):
         raise StripeReadError("Enter a Stripe charge ID.")
-    charge = get("/v1/charges/" + charge_id, expand=["balance_transaction"])
+    charge = get("/v1/charges/" + charge_id, **{"expand[]": ["balance_transaction"]})
     if charge.get("id") != charge_id or charge.get("livemode") is not True:
         raise StripeReadError("Unexpected charge identity or environment.")
     if charge.get("currency") != "usd" or charge.get("status") != "succeeded" or charge.get("paid") is not True or charge.get("captured") is not True:
