@@ -55,3 +55,21 @@ def stage_preview(result, actor):
     if not created and any(getattr(record,k)!=v for k,v in fields.items()):
         raise StripeReadError("Existing charge differs from API evidence. No changes made.")
     return created
+
+
+def eligible_direct_draft(payment):
+    """Recheck local source evidence at every draft or receipt action."""
+    import re
+    if not (payment.source_details.get("api_preview_only") and
+            payment.source_details.get("source_format") == "stripe_api" and
+            payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date() >= REHEARSAL_START and
+            payment.currency == "usd" and payment.payment_status == "paid" and
+            payment.captured and payment.gross > 0 and not payment.refunded and
+            not payment.woo_order_number and not payment.source_details.get("site_url")):
+        return False
+    refs = Q(payment_reference=payment.charge_id)
+    if payment.source_details.get("payment_intent"):
+        refs |= Q(payment_reference=payment.source_details["payment_intent"])
+    return not WooOrderImport.objects.filter(refs).exists() and not re.search(
+        r"\border\s*#?\s*\d+|\bO\s*#\d+", payment.description + " " +
+        payment.source_details.get("statement_descriptor", ""), re.I)
