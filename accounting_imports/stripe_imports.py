@@ -172,6 +172,9 @@ def inbox(request):
         p.group_matched=p.payout_id in matched_groups
         p.review_label,p.woo_order=classify(p)
         p.can_review = p.review_label == "Possible direct sale — review required" or p.review_data.get("state") == "excluded"
+        p.api_draft_link = bool(p.source_details.get("api_preview_only"))
+        if p.api_draft_link and p.review_data.get("state") == "api_draft":
+            p.review_label = "API draft saved — receipt and posting locked"
         if p.review_label == "Possible direct sale — review required":
             if p.review_data.get("state") == "reviewed":
                 p.review_label = "Internal receipt created — not posted" if p.review_data.get("receipt_id") else "Direct sale reviewed — not posted"
