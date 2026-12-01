@@ -104,6 +104,8 @@ def stage(raw, actor):
 
 def classify(payment):
     """Dynamic read-only association, not a revenue record."""
+    if payment.source_details.get("api_preview_only"):
+        return "API staged — review locked pending verification", None
     if payment.payment_status.casefold() != "paid" or not payment.captured or payment.refunded or payment.gross <= 0:
         return "Further review — unpaid or refunded", None
     refs = list(WooOrderImport.objects.filter(payment_reference=payment.charge_id))
