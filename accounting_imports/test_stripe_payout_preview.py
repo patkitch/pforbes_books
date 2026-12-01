@@ -52,3 +52,36 @@ class StripePayoutPreviewTests(SimpleTestCase):
         self.payout["reconciliation_status"]="in_progress"
         with self.assertRaises(StripeReadError):
             self.preview([self.charge])
+
+    def reserve(self,kind,amount,id):
+        return dict(id=id,source="",type="payout_minimum_balance_"+kind,currency="usd",amount=amount,fee=0,net=amount)
+
+    def test_offsetting_minimum_balance(self):
+        result=self.preview([self.charge,self.reserve("hold",-1000,"txn_hold"),self.reserve("release",1000,"txn_release")])
+        self.assertEqual(result["sales_gross"],Decimal("16.53"))
+        self.assertEqual(result["sales_fees"],Decimal(".78"))
+        self.assertEqual(result["held_change"],0)
+        self.assertEqual(result["holds"],10)
+        self.assertEqual(result["releases"],10)
+        self.assertFalse(result["has_other"])
+
+    def test_increase_held_funds(self):
+        self.payout["amount"]=575
+        result=self.preview([self.charge,self.reserve("hold",-1000,"txn_hold")])
+        self.assertEqual(result["held_change"],10)
+        self.assertEqual(result["amount"],Decimal("5.75"))
+
+    def test_decrease_held_funds(self):
+        self.payout["amount"]=2575
+        result=self.preview([self.charge,self.reserve("release",1000,"txn_release")])
+        self.assertEqual(result["held_change"],-10)
+
+    def test_invalid_hold_sign(self):
+        with self.assertRaises(StripeReadError):
+            self.preview([self.charge,self.reserve("hold",1000,"txn_hold")])
+
+    def test_reserve_fee_rejected(self):
+        row=self.reserve("release",1000,"txn_release")
+        row.update(fee=100,net=900)
+        with self.assertRaises(StripeReadError):
+            self.preview([self.charge,row])
