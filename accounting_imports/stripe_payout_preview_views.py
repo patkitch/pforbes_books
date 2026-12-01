@@ -1,0 +1,90 @@
+"""Staff-only read-only payout discovery and component inspection."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from django import forms
+from django.contrib.admin.views.decorators import staff_member_required
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+from django.shortcuts import render
+from .stripe_sales_views import DateFilter
+from .stripe_api_client import credentials, get, StripeReadError
+from .stripe_payout_preview import preview_payout
+from .stripe_sales_preview import money
+from .models import StripePaymentImport, WooOrderImport
+
+LOCAL = ZoneInfo("America/Chicago")
+
+
+class PayoutForm(forms.Form):
+    payout_id = forms.RegexField(regex=r"^po_[A-Za-z0-9_]+$", max_length=180, label="Stripe payout ID")
+
+
+def local_date(value):
+    if type(value) is not int:
+        raise StripeReadError("Invalid Stripe payout date.")
+    return datetime.fromtimestamp(value, LOCAL).date()
+
+
+@never_cache
+@staff_member_required(login_url="/admin/login/")
+@require_http_methods(["GET", "POST"])
+def payouts(request):
+    dates = DateFilter()
+    form = PayoutForm()
+    rows, result, error, more = [], None, None, False
+    try:
+        credentials()
+        enabled = True
+    except StripeReadError:
+        enabled = False
+    if enabled and request.method == "POST":
+        try:
+            action = request.POST.get("action")
+            if action == "recent":
+                dates = DateFilter(request.POST)
+                if not dates.is_valid():
+                    raise StripeReadError("Check the date range.")
+                page = get("/v1/payouts", limit=25, **dates.query())
+                if not isinstance(page.get("data"), list) or type(page.get("has_more")) is not bool:
+                    raise StripeReadError("Unexpected Stripe payout list.")
+                more = page["has_more"]
+                for p in page["data"]:
+                    if p.get("livemode") is True and p.get("currency") == "usd":
+                        rows.append(dict(id=p["id"], amount=money(p["amount"]), created=local_date(p["created"]),
+                            arrival=local_date(p["arrival_date"]), status=p.get("status"), automatic=p.get("automatic"),
+                            reconciliation=p.get("reconciliation_status")))
+            elif action == "preview":
+                form = PayoutForm(request.POST)
+                if form.is_valid():
+                    result = preview_payout(form.cleaned_data["payout_id"])
+                    result["arrival"] = local_date(result["arrival_date"])
+                    for item in result["items"]:
+                        if not item["charge"]:
+                            item["association"] = "Adjustment — separate review required"
+                            continue
+                        payment = StripePaymentImport.objects.filter(charge_id=item["source"]).first()
+                        orders = list(WooOrderImport.objects.filter(payment_reference=item["source"]).values_list("source_order_id",flat=True)[:3])
+                        if payment and payment.source_details.get("payment_intent"):
+                            orders = sorted(set(orders + list(WooOrderImport.objects.filter(payment_reference=payment.source_details["payment_intent"]).values_list("source_order_id",flat=True)[:3])))
+                        item["orders"] = orders
+                        item["staged"] = bool(payment)
+                        if payment:
+                            item["association"] = "Staged payment — review required"
+                            if payment.gross != item["gross"] or payment.fee != item["fee"] or (payment.payout_id and payment.payout_id != result["id"]):
+                                item["association"] = "Staged evidence conflict — review required"
+                        elif orders:
+                            item["association"] = "WooCommerce reference found"
+                        else:
+                            item["association"] = "Not staged; source not classified"
+            else:
+                raise StripeReadError("Unknown payout action.")
+        except StripeReadError as exc:
+            error = str(exc)
+            result = None
+            rows = []
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            error = "Unexpected Stripe response; nothing imported."
+            result = None
+            rows = []
+    return render(request,"accounting_imports/stripe_payout_preview.html",dict(
+        dates=dates,form=form,rows=rows,result=result,error=error,more=more,enabled=enabled))
