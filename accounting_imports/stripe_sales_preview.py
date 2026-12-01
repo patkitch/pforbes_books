@@ -65,4 +65,8 @@ def preview_charge(charge_id):
     method = (charge.get("payment_method_details") or {}).get("type", "unknown")
     return {"gross": gross, "fee": fee, "net": net, "refunded": money(charge.get("amount_refunded")),
             "tax": tax, "method": method, "checkout": bool(session), "items": items,
-            "payment_link": bool(session and session.get("payment_link"))}
+            "payment_link": bool(session and session.get("payment_link")),
+            "charge_id": charge_id, "payment_intent": intent,
+            "customer_name": ((session or {}).get("customer_details") or {}).get("name") or (charge.get("billing_details") or {}).get("name") or "",
+            "customer_email": ((session or {}).get("customer_details") or {}).get("email") or (charge.get("billing_details") or {}).get("email") or "",
+            "description": charge.get("description") or ""}
