@@ -4,6 +4,7 @@ from datetime import datetime
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.contrib import messages
+from django.views.decorators.cache import never_cache
 from zoneinfo import ZoneInfo
 from django import forms
 from django.contrib.admin.views.decorators import staff_member_required
@@ -33,6 +34,8 @@ class SaleForm(forms.Form):
     artwork = forms.CharField(max_length=200, label="Artwork / item")
     item_type = forms.ChoiceField(choices=[("print","Fine art print"),("original","Original artwork"),("other","Other")])
     size = forms.CharField(max_length=80, required=False)
+    sales_channel = forms.ChoiceField(required=False, choices=[("", "Select channel"), ("phone", "Phone"), ("in_person", "In person"), ("other", "Other direct sale")])
+    finish = forms.ChoiceField(required=False, choices=[("", "Not specified / not applicable"), ("print_only", "Print only — no mat"), ("matted", "Matted print"), ("framed", "Framed print")])
     quantity = forms.IntegerField(min_value=1, max_value=10000, initial=1)
     unit_price = forms.DecimalField(**NONNEG)
     shipping = forms.DecimalField(**NONNEG, label="Shipping charged")
@@ -56,6 +59,11 @@ class SaleForm(forms.Form):
 
     def clean(self):
         data = super().clean()
+        if self.payment.source_details.get("source_format") == "stripe_api" and not data.get("sales_channel"):
+            self.add_error("sales_channel", "Select the actual sales channel.")
+        source_tax = self.payment.source_details.get("tax") if self.payment.source_details.get("source_format") == "stripe_api" else None
+        if source_tax is not None and data.get("tax") is not None and data["tax"] != Decimal(source_tax):
+            self.add_error("tax", "Sales tax must match the retrieved Stripe amount.")
         customer = data.get("customer")
         email = data.get("customer_email","")
         original = self.payment.customer_email.strip()
@@ -91,19 +99,44 @@ def record_review(payment, actor, data, action):
     payment.save(update_fields=["review_history","review_data"])
 
 
+@never_cache
 @staff_member_required(login_url="/admin/login/")
 @transaction.atomic
 def review(request, pk):
     payment = get_object_or_404(StripePaymentImport.objects.select_for_update(), pk=pk)
     label, order = classify(payment)
-    eligible = label == DIRECT
+    api_locked = bool(payment.source_details.get("api_preview_only"))
+    # API records can prepare a draft, but cannot enter existing receipt/posting paths.
+    api_draft = api_locked and not payment.woo_order_number and not payment.source_details.get("site_url") and not payment.refunded and payment.captured and payment.gross > 0
+    if api_draft:
+        from django.db.models import Q
+        refs = Q(payment_reference=payment.charge_id)
+        if payment.source_details.get("payment_intent"):
+            refs |= Q(payment_reference=payment.source_details["payment_intent"])
+        from .models import WooOrderImport
+        import re
+        api_draft = not WooOrderImport.objects.filter(refs).exists() and not re.search(r"\\border\\s*#?\\s*\\d+|\\bO\\s*#\\d+", payment.description + " " + payment.source_details.get("statement_descriptor", ""), re.I)
+    eligible = label == DIRECT or api_draft
     from .posting import existing
     posted_entry=existing("stripe:"+str(payment.pk))
     current = payment.review_data
     receipt = Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).first()
     receipt_error = ""
     initial = {"customer_name":payment.customer_name,"customer_email":payment.customer_email,"quantity":1}
-    if current.get("state")=="reviewed":
+    if api_draft:
+        source = payment.source_details
+        items = source.get("items") or []
+        if source.get("tax") is not None:
+            initial["tax"] = source["tax"]
+        if len(items) == 1:
+            item = items[0]
+            initial["artwork"] = item.get("description", "")
+            qty, subtotal = item.get("quantity"), item.get("amount_subtotal")
+            if type(qty) is int and qty > 0 and type(subtotal) is int and subtotal >= 0 and subtotal % qty == 0:
+                initial.update(quantity=qty, unit_price=Decimal(subtotal) / 100 / qty)
+            if source.get("tax") is not None and "unit_price" in initial and initial["unit_price"] * qty + Decimal(source["tax"]) == payment.gross:
+                initial["shipping"] = Decimal("0")
+    if current.get("state") in ("reviewed", "api_draft"):
         initial.update(current)
     elif payment.customer_email:
         matches = list(Customer.objects.filter(email__iexact=payment.customer_email)[:2])
@@ -113,6 +146,8 @@ def review(request, pk):
     action = request.POST.get("action") if request.method=="POST" else ""
     form = SaleForm(request.POST if action=="save" else None, payment=payment, initial=initial)
     if request.method=="POST":
+        if api_locked and (not api_draft or action != "save"):
+            return HttpResponseBadRequest("API staging is locked; only draft details may be saved.")
         if receipt or posted_entry:
             return HttpResponseBadRequest("Receipt already created. Sale review is locked.")
         if action=="receipt":
@@ -145,18 +180,19 @@ def review(request, pk):
                 if k=="confirm":
                     continue
                 data[k]=str(v) if isinstance(v,Decimal) else v.pk if isinstance(v,(Account,Customer)) else v
-            data.update(state="reviewed", sale_date=payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date().isoformat())
+            data.update(state="api_draft" if api_locked else "reviewed", sale_date=payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date().isoformat())
             record_review(payment,request.user,data,"save")
-            messages.success(request,"Direct sale review saved successfully. Nothing posted.")
+            messages.success(request,"Sale details saved. Nothing posted.")
             return redirect("accounting:stripe_review",pk=pk)
     users = get_user_model().objects.in_bulk({e["by"] for e in payment.review_history})
     history = [{**e,"local_time":datetime.fromisoformat(e["at"]).astimezone(ZoneInfo("America/Chicago")),
         "username":str(users.get(e["by"],"User #{}".format(e["by"])))} for e in payment.review_history]
     if eligible:
-        if receipt: label="Internal receipt created — not posted"
+        if api_locked: label="API draft — receipt and posting locked"
+        elif receipt: label="Internal receipt created — not posted"
         elif current.get("state")=="reviewed": label="Direct sale reviewed — not posted"
         elif current.get("state")=="excluded": label="Personal / test — excluded"
     if posted_entry:
         label="Posted — journal #"+str(posted_entry.pk)
-    return render(request,"accounting_imports/stripe_review.html",{"posted_entry":posted_entry,"payment":payment,"form":form,"eligible":eligible,
+    return render(request,"accounting_imports/stripe_review.html",{"api_locked":api_locked,"posted_entry":posted_entry,"payment":payment,"form":form,"eligible":eligible,
         "label":label,"review":current,"net":payment.gross-payment.fee,"history":history,"receipt":receipt,"receipt_error":receipt_error,"gross_cents":int(payment.gross*100)})
