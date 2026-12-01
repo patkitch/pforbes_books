@@ -39,13 +39,28 @@ def preview_payout(payout_id):
             raise StripeReadError("Repeated charge source.")
         if charge:
             sources.add(source)
-        items.append(dict(id=tid,source=source,kind=kind,gross=gross,fee=fee,net=net,charge=charge))
+        hold = kind == "payout_minimum_balance_hold"
+        release = kind == "payout_minimum_balance_release"
+        if (hold or release) and (fee != 0 or (hold and gross >= 0) or (release and gross <= 0)):
+            raise StripeReadError("Invalid minimum balance movement.")
+        category = "sale" if charge else "hold" if hold else "release" if release else "adjustment"
+        items.append(dict(id=tid,source=source,kind=kind,gross=gross,fee=fee,net=net,charge=charge,category=category))
     if not items:
         raise StripeReadError("No payout components returned.")
     total = sum((i["net"] for i in items),Decimal("0"))
     if total != amount:
         raise StripeReadError("Payout components do not balance to the payout amount.")
+    zero = Decimal("0")
+    sales = [i for i in items if i["category"] == "sale"]
+    holds = -sum((i["net"] for i in items if i["category"] == "hold"),zero)
+    releases = sum((i["net"] for i in items if i["category"] == "release"),zero)
+    other = [i for i in items if i["category"] == "adjustment"]
     return dict(id=payout_id,amount=amount,arrival_date=p.get("arrival_date"),items=items,
+                sales_gross=sum((i["gross"] for i in sales),zero),
+                sales_fees=sum((i["fee"] for i in sales),zero),
+                holds=holds,releases=releases,held_change=holds-releases,
+                other_net=sum((i["net"] for i in other),zero),
+                has_other=bool(other),has_reserve=bool(holds or releases),
                 gross=sum((i["gross"] for i in items),Decimal("0")),
                 fee=sum((i["fee"] for i in items),Decimal("0")),
                 charge_only=all(i["charge"] for i in items))
