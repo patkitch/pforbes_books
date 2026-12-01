@@ -24,7 +24,7 @@ NONNEG = dict(max_digits=14, decimal_places=2, min_value=Decimal("0.00"))
 
 class SaleForm(forms.Form):
     customer = forms.ModelChoiceField(queryset=Customer.objects.none(), required=False, label="Existing customer (optional)")
-    customer_name = forms.CharField(max_length=200)
+    customer_name = forms.CharField(max_length=200, required=False)
     customer_email = forms.EmailField(max_length=254, required=False)
     billing_address1 = forms.CharField(max_length=200, required=False, label="Billing street address")
     billing_city = forms.CharField(max_length=100, required=False, label="City")
@@ -71,6 +71,11 @@ class SaleForm(forms.Form):
         source_tax = self.payment.source_details.get("tax") if self.payment.source_details.get("source_format") == "stripe_api" else None
         if source_tax is not None and data.get("tax") is not None and data["tax"] != Decimal(source_tax):
             self.add_error("tax", "Sales tax must match the retrieved Stripe amount.")
+        if not data.get("customer_name"):
+            if self.payment.source_details.get("source_format") == "stripe_api" and data.get("sales_channel") == "in_person" and not data.get("customer_email") and not data.get("customer"):
+                data["customer_name"] = "Walk-in customer"
+            else:
+                self.add_error("customer_name", "Enter the customer name.")
         customer = data.get("customer")
         email = data.get("customer_email","")
         original = self.payment.customer_email.strip()
@@ -114,15 +119,8 @@ def review(request, pk):
     label, order = classify(payment)
     api_locked = bool(payment.source_details.get("api_preview_only"))
     # API records can prepare a draft, but cannot enter existing receipt/posting paths.
-    api_draft = api_locked and not payment.woo_order_number and not payment.source_details.get("site_url") and not payment.refunded and payment.captured and payment.gross > 0
-    if api_draft:
-        from django.db.models import Q
-        refs = Q(payment_reference=payment.charge_id)
-        if payment.source_details.get("payment_intent"):
-            refs |= Q(payment_reference=payment.source_details["payment_intent"])
-        from .models import WooOrderImport
-        import re
-        api_draft = not WooOrderImport.objects.filter(refs).exists() and not re.search(r"\border\s*#?\s*\d+|\bO\s*#\d+", payment.description + " " + payment.source_details.get("statement_descriptor", ""), re.I)
+    from .stripe_api_staging import eligible_direct_draft
+    api_draft = eligible_direct_draft(payment)
     eligible = label == DIRECT or api_draft
     from .posting import existing
     posted_entry=existing("stripe:"+str(payment.pk))
