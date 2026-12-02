@@ -206,7 +206,10 @@ def inbox(request):
     for entry in tabs:
         entry["url"] = "?" + urlencode({"tab": entry["key"], "account_filter": account_filter if entry["key"]!="sales" else "", "search": search if entry["key"]!="sales" else "", "date_from":date_from,"date_to":date_to})
     page_query = urlencode({"tab": tab, "account_filter": account_filter, "status_filter": status_filter, "search": search,"date_from":date_from,"date_to":date_to})
+    from .models import PlaidProductionTransaction
+    plaid_sources=PlaidProductionTransaction.objects.count()
     return render(request, "accounting_imports/inbox.html", {
+        "plaid_sources":plaid_sources,
         "form": form, "result": result, "items": items,
         "filter_accounts": accounts.order_by("number"), "filter_statuses": ImportRow.STATUSES,
         "account_filter": account_filter, "status_filter": status_filter,
