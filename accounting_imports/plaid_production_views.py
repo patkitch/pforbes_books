@@ -12,7 +12,7 @@ from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError
 from django.core.paginator import Paginator
-from django.db.models import Max
+from django.db.models import Max, F, Q
 from accounting.import_preview import eligible_import_accounts
 from .models import PlaidProductionItem,PlaidProductionTransaction,ImportRow
 from . import plaid_production_client as api,plaid_production_service as service,plaid_production_review as review
@@ -56,15 +56,22 @@ def dashboard(request):
     ledger=list(eligible_import_accounts().filter(children__isnull=True))
     dates=dict(ImportRow.objects.filter(batch__undone_at__isnull=True).exclude(source_details__source_format="plaid_production").values("account_id").annotate(last=Max("transaction_date")).values_list("account_id","last"))
     for a in ledger:a.last_csv=dates.get(a.pk)
-    accounts=list(item.accounts.order_by("name")) if item and enabled else []
-    query=PlaidProductionTransaction.objects.filter(account__item=item) if item and enabled else PlaidProductionTransaction.objects.none()
+    accounts=list(item.accounts.order_by("name")) if item else []
+    query=PlaidProductionTransaction.objects.filter(account__item=item) if item else PlaidProductionTransaction.objects.none()
     total=query.count()
     selected=request.GET.get("account","")
     if selected.isdecimal() and len(selected)<=18:query=query.filter(account_id=int(selected))
     else:selected=""
+    scope=request.GET.get("scope","all")
+    if scope=="current":query=query.filter(account__start_date__isnull=False,date__gte=F("account__start_date"))
+    elif scope=="historical":query=query.filter(Q(account__start_date__isnull=True)|Q(date__lt=F("account__start_date")))
+    elif scope=="accepted":query=query.filter(decision__action__in=("accept","duplicate"))
+    else:scope="all"
     page=Paginator(query.select_related("account").order_by("-date","-pk"),50).get_page(request.GET.get("page"))
     rows=[dict(source=t,**review.preview(t,request.user)) for t in page.object_list]
-    return render(request,"accounting/plaid_production.html",dict(enabled=enabled,item=item if enabled else None,ledger=ledger,accounts=accounts,rows=rows,page=page,selected=selected,total=total,error=error,result=result))
+    if not enabled:
+        for row in rows:row["token"]=""
+    return render(request,"accounting/plaid_production.html",dict(enabled=enabled,item=item,scope=scope,ledger=ledger,accounts=accounts,rows=rows,page=page,selected=selected,total=total,error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")
