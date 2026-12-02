@@ -55,13 +55,16 @@ def candidates(payments,items,errors,adjustments=()):
     payout=payments[0].payout_id
     if StripeGroupMatch.objects.filter(payout_id=payout,undone_at__isnull=True).exists() or StripePayoutMatch.objects.filter(payout_id=payout,undone_at__isnull=True).exists():
         return []
+    from .models import StripeAPIRehearsalMatch
+    if StripeAPIRehearsalMatch.objects.filter(payout_id=payout,undone_at__isnull=True).exists():
+        return []
     net=sum((i["net"] for i in items),ZERO)+sum((a.net for a in adjustments),ZERO)
     if not net: return []
     latest=max([p.created_utc.astimezone(ZoneInfo("America/Chicago")).date() for p in payments]+[a.day for a in adjustments])
     accounts=eligible_import_accounts().filter(account_type="asset")
     rows=ImportRow.objects.filter(account_id__in=accounts.values("pk"),status=ImportRow.PENDING,amount=net,
         transaction_date__range=(latest,latest+timedelta(days=14)),batch__undone_at__isnull=True)
-    for model in (StripeGroupMatch,StripePayoutMatch,WooPayoutMatch):
+    for model in (StripeGroupMatch,StripePayoutMatch,WooPayoutMatch,StripeAPIRehearsalMatch):
         rows=rows.exclude(pk__in=model.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     names={a.pk:str(a) for a in accounts}
     result=[]
