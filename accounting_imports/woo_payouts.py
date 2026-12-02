@@ -76,6 +76,7 @@ def candidates(order):
     rows = rows.exclude(pk__in=WooPayoutMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     rows = rows.exclude(pk__in=StripePayoutMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     rows = rows.exclude(pk__in=StripeGroupMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
+    rows = rows.exclude(stripe_api_rehearsal_matches__undone_at__isnull=True, stripe_api_rehearsal_matches__isnull=False)
     result = []
     account_names = {a.pk: str(a) for a in eligible_import_accounts().filter(account_type="asset")}
     for row in rows.order_by("transaction_date", "pk"):
