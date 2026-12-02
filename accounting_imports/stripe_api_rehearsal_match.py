@@ -33,7 +33,7 @@ def bank_snapshot(row):
 
 
 def require_enabled(actor):
-    if not actor.is_authenticated or not actor.is_staff:
+    if not actor.is_authenticated or not actor.is_active or not actor.is_staff:
         raise ValidationError("Staff authorization required.")
     if not getattr(settings,"STRIPE_API_REHEARSAL_MATCH_ENABLED",False):
         raise ValidationError("Rehearsal matching is disabled.")
