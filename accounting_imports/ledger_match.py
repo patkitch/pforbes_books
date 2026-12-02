@@ -18,6 +18,7 @@ def eligible(row):
     from django.conf import settings
     return (not getattr(settings,"ACCOUNTING_HOSTED_READ_ONLY",False) and current(row) and not period_is_locked(row.transaction_date) and row.status in (ImportRow.PENDING, ImportRow.REVIEWED)
         and not row.batch.undone_at and not row_posted(row.pk)
+        and not row.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists()
         and not active_match(row.pk).exists() and not active_payout(row.pk)
         and not active_stripe_payout(row.pk) and not active_group(row.pk)
         and not has_documents(row)
