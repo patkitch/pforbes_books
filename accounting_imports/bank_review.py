@@ -191,6 +191,8 @@ class BankReviewForm(forms.Form):
 @transaction.atomic
 def review(request, pk):
     row = get_object_or_404(ImportRow.objects.select_for_update(), pk=pk)
+    if row.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists():
+        return redirect("accounting:stripe_payout_preview")
     from .posting import row_posted
     if row_posted(row.pk):
         return redirect('accounting:posting_center')
