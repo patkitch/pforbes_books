@@ -3,7 +3,7 @@ from datetime import timedelta
 import re
 from django.core.exceptions import ValidationError
 from accounting.import_preview import eligible_import_accounts
-from .models import ImportRow, StripePayoutMatch, StripeGroupMatch, WooPayoutMatch, ExistingWooSettlement
+from .models import ImportRow, StripePayoutMatch, StripeGroupMatch, WooPayoutMatch, ExistingWooSettlement, StripeAPIRehearsalMatch
 from .payment_matching import active_match, has_documents
 from .plaid_posting_guard import current
 from .posting import row_posted
@@ -17,11 +17,13 @@ def bank_candidates(payout):
         return []
     if StripePayoutMatch.objects.filter(payout_id=payout["id"],undone_at__isnull=True).exists() or StripeGroupMatch.objects.filter(payout_id=payout["id"],undone_at__isnull=True).exists():
         return []
+    if StripeAPIRehearsalMatch.objects.filter(payout_id=payout['id'],undone_at__isnull=True).exists():
+        return []
     accounts = {a.pk:a for a in eligible_import_accounts().filter(account_type="asset")}
     rows = ImportRow.objects.filter(account_id__in=accounts, amount=amount,
         status=ImportRow.PENDING, batch__undone_at__isnull=True,
         transaction_date__range=(arrival-timedelta(days=WINDOW_DAYS),arrival+timedelta(days=WINDOW_DAYS)))
-    for model in (StripePayoutMatch, StripeGroupMatch, WooPayoutMatch):
+    for model in (StripePayoutMatch, StripeGroupMatch, WooPayoutMatch, StripeAPIRehearsalMatch):
         rows = rows.exclude(pk__in=model.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     rows = rows.exclude(pk__in=ExistingWooSettlement.objects.values("bank_row_id"))
     result = []
