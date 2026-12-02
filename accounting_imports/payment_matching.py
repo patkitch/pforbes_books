@@ -35,7 +35,7 @@ def candidates(bank):
     if not eligible_import_accounts().filter(pk=bank.account_id, account_type="asset").exists():
         return ImportRow.objects.none()
     card = eligible_import_accounts().filter(pk=bank.review_data.get("payment_card"), account_type="liability").first()
-    if not card or active_match(bank.pk).exists():
+    if not card or active_match(bank.pk).exists() or bank.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists():
         return ImportRow.objects.none()
     stated = re.search(r"\b(?:CRD|CARD)\s+(\d{4})\b", bank.description, re.I)
     suffix = re.search(r"\((\d{4})\)\s*$", card.name)
@@ -47,6 +47,8 @@ def candidates(bank):
         bank.transaction_date+timedelta(days=MATCH_DAYS)),
         ).exclude(
         pk__in=used.values("card_row_id")).exclude(pk__in=used.values("bank_row_id")).order_by("transaction_date", "pk")
+    from .models import StripeAPIRehearsalMatch
+    possible = possible.exclude(pk__in=StripeAPIRehearsalMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     bank_ref = confirmation(bank.description)
     eligible = []
     for candidate in possible:
