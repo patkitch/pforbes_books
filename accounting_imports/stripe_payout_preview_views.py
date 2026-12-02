@@ -19,6 +19,7 @@ from .models import StripePaymentImport, WooOrderImport, ImportRow, StripeAPIReh
 from .stripe_api_rehearsal_match import confirm_match, undo_match, payout_snapshot, bank_snapshot
 from .stripe_api_staging import REHEARSAL_START
 from .stripe_bank_candidates import bank_candidates
+from .stripe_retrieval_history import save_retrieval, saved_rows, latest_run
 
 SALT = "stripe-rehearsal-match-v1"
 LOCAL = ZoneInfo("America/Chicago")
@@ -40,7 +41,7 @@ def local_date(value):
 def payouts(request):
     dates = DateFilter()
     form = PayoutForm()
-    rows, result, error, more = [], None, None, False
+    rows, result, error, more = saved_rows("payout"), None, None, False
     try:
         credentials()
         enabled = True
@@ -57,11 +58,15 @@ def payouts(request):
                 if not isinstance(page.get("data"), list) or type(page.get("has_more")) is not bool:
                     raise StripeReadError("Unexpected Stripe payout list.")
                 more = page["has_more"]
+                downloaded = []
                 for p in page["data"]:
                     if p.get("livemode") is True and p.get("currency") == "usd":
-                        rows.append(dict(id=p["id"], amount=money(p["amount"]), created=local_date(p["created"]),
+                        downloaded.append(dict(id=p["id"], amount=money(p["amount"]), created=local_date(p["created"]),
                             arrival=local_date(p["arrival_date"]), status=p.get("status"), automatic=p.get("automatic"),
                             reconciliation=p.get("reconciliation_status")))
+                run = save_retrieval("payout", downloaded, dates.cleaned_data, more, request.user)
+                messages.success(request,f"Retrieved {run.retrieved_count} payouts; {run.new_count} new. Saved for review.")
+                rows = saved_rows("payout", dates.cleaned_data.get("start"), dates.cleaned_data.get("end"))
             elif action == "confirm_match":
                 payload = signing.loads(request.POST.get("evidence",""), salt=SALT, max_age=900)
                 if payload["actor"] != request.user.pk:
@@ -117,10 +122,10 @@ def payouts(request):
         except StripeReadError as exc:
             error = str(exc)
             result = None
-            rows = []
+            rows = saved_rows("payout")
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             error = "Unexpected Stripe response; nothing imported."
             result = None
             rows = []
     return render(request,"accounting_imports/stripe_payout_preview.html",dict(
-        dates=dates,form=form,rows=rows,result=result,error=error,more=more,enabled=enabled))
+        dates=dates,form=form,rows=rows,result=result,error=error,more=more,enabled=enabled,last_run=latest_run("payout")))
