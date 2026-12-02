@@ -341,3 +341,21 @@ class PlaidProductionDecision(models.Model):
     reason = models.CharField(max_length=500)
     actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class StripeAPIRehearsalMatch(models.Model):
+    """Evidence only, never a settlement or ledger posting authorization."""
+    payout_id = models.CharField(max_length=180)
+    bank_row = models.ForeignKey(ImportRow,on_delete=models.PROTECT,related_name="stripe_api_rehearsal_matches")
+    snapshot = models.JSONField()
+    created_by = models.ForeignKey("auth.User",on_delete=models.PROTECT,related_name="stripe_api_matches_created")
+    created_at = models.DateTimeField(auto_now_add=True)
+    undone_by = models.ForeignKey("auth.User",on_delete=models.PROTECT,null=True,blank=True,related_name="stripe_api_matches_undone")
+    undone_at = models.DateTimeField(null=True,blank=True)
+    undo_reason = models.CharField(max_length=500,blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["payout_id"],condition=models.Q(undone_at__isnull=True),name="unique_active_api_rehearsal_payout"),
+            models.UniqueConstraint(fields=["bank_row"],condition=models.Q(undone_at__isnull=True),name="unique_active_api_rehearsal_bank"),
+        ]
