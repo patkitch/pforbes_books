@@ -41,6 +41,10 @@ def candidates(payment):
         batch__undone_at__isnull=True)
     rows = rows.exclude(pk__in=StripePayoutMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     rows = rows.exclude(pk__in=WooPayoutMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
+    from .models import StripeAPIRehearsalMatch
+    if StripeAPIRehearsalMatch.objects.filter(payout_id=payment.payout_id,undone_at__isnull=True).exists():
+        return []
+    rows = rows.exclude(pk__in=StripeAPIRehearsalMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     rows = rows.exclude(pk__in=StripeGroupMatch.objects.filter(undone_at__isnull=True).values("bank_row_id"))
     return [r for r in rows if re.search(r"\bstripe\b", r.description, re.I)
         and (not r.review_data or r.review_data.get("classification") == "deferred")
