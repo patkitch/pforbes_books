@@ -2,6 +2,10 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from django import forms
+from django.conf import settings
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.shortcuts import redirect
 from django.contrib.admin.views.decorators import staff_member_required
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -10,9 +14,12 @@ from .stripe_sales_views import DateFilter
 from .stripe_api_client import credentials, get, StripeReadError
 from .stripe_payout_preview import preview_payout
 from .stripe_sales_preview import money
-from .models import StripePaymentImport, WooOrderImport
+from .models import StripePaymentImport, WooOrderImport, ImportRow, StripeAPIRehearsalMatch
+from .stripe_api_rehearsal_match import confirm_match, undo_match, payout_snapshot, bank_snapshot
+from .stripe_api_staging import REHEARSAL_START
 from .stripe_bank_candidates import bank_candidates
 
+SALT = "stripe-rehearsal-match-v1"
 LOCAL = ZoneInfo("America/Chicago")
 
 
@@ -54,12 +61,32 @@ def payouts(request):
                         rows.append(dict(id=p["id"], amount=money(p["amount"]), created=local_date(p["created"]),
                             arrival=local_date(p["arrival_date"]), status=p.get("status"), automatic=p.get("automatic"),
                             reconciliation=p.get("reconciliation_status")))
+            elif action == "confirm_match":
+                payload = signing.loads(request.POST.get("evidence",""), salt=SALT, max_age=900)
+                if payload["actor"] != request.user.pk:
+                    raise ValidationError("Preview belongs to another user.")
+                confirm_match(payload["payout"]["payout_id"],payload["bank"]["id"],
+                    {"payout":payload["payout"],"bank":payload["bank"]},request.user,
+                    confirmed=request.POST.get("confirm")=="yes")
+                return redirect("accounting:stripe_payout_preview")
+            elif action == "undo_match":
+                undo_match(int(request.POST.get("match_id","")),request.user,request.POST.get("reason",""),
+                    confirmed=request.POST.get("confirm")=="yes")
+                return redirect("accounting:stripe_payout_preview")
             elif action == "preview":
                 form = PayoutForm(request.POST)
                 if form.is_valid():
                     result = preview_payout(form.cleaned_data["payout_id"])
                     result["arrival"] = local_date(result["arrival_date"])
                     result["bank_candidates"] = bank_candidates(result)
+                    result["history"] = StripeAPIRehearsalMatch.objects.filter(payout_id=result["id"]).select_related("bank_row","created_by","undone_by").order_by("-created_at")
+                    result["match_enabled"] = getattr(settings,"STRIPE_API_REHEARSAL_MATCH_ENABLED",False)
+                    if result["match_enabled"] and result["arrival"] >= REHEARSAL_START and not result["has_other"] and not result["held_change"] and any(i["charge"] for i in result["items"]):
+                        for candidate in result["bank_candidates"]:
+                            row = ImportRow.objects.filter(pk=candidate["id"]).first()
+                            if row and row.transaction_date >= REHEARSAL_START:
+                                candidate["token"] = signing.dumps({"actor":request.user.pk,"payout":payout_snapshot(result),"bank":bank_snapshot(row)},salt=SALT)
+
                     for item in result["items"]:
                         if not item["charge"]:
                             item["association"] = {"hold":"Minimum balance hold — retained funds, not expense", "release":"Minimum balance release — returned funds, not revenue"}.get(item["category"], "Adjustment — separate review required")
@@ -80,6 +107,10 @@ def payouts(request):
                             item["association"] = "Not staged; source not classified"
             else:
                 raise StripeReadError("Unknown payout action.")
+        except signing.BadSignature:
+            error = "Preview expired or invalid. Retrieve the payout again."
+        except ValidationError as exc:
+            error = "; ".join(exc.messages)
         except StripeReadError as exc:
             error = str(exc)
             result = None
