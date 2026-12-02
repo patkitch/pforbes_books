@@ -84,3 +84,64 @@ class StripeAPIRehearsalMatchTests(TestCase):
             undo_match(m.pk,self.user,"",confirmed=True)
         m.refresh_from_db()
         self.assertIsNone(m.undone_at)
+
+    def test_bank_status_and_review_protected(self):
+        from django.urls import reverse
+        self.confirm()
+        self.client.force_login(self.user)
+        response=self.client.post(reverse("accounting:import_status",args=[self.row.pk]),{"status":"excluded"})
+        self.assertEqual(response.status_code,400)
+        response=self.client.get(reverse("accounting:bank_review",args=[self.row.pk]))
+        self.assertRedirects(response,reverse("accounting:stripe_payout_preview"),fetch_redirect_response=False)
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.status,ImportRow.PENDING)
+
+    @override_settings(ACCOUNTING_HOSTED_READ_ONLY=False)
+    def test_existing_entry_and_batch_undo_blocked(self):
+        from .ledger_match import eligible
+        from .views import exclusion_allowed, _undo_allowed
+        self.confirm()
+        self.assertFalse(eligible(self.row))
+        self.assertFalse(exclusion_allowed(self.row))
+        self.assertFalse(_undo_allowed(self.batch,[self.row]))
+
+    def test_posting_guard_and_worklist(self):
+        from .posting import bank_account, bank_plan, payout_plan
+        from .posting_views import candidates
+        self.confirm()
+        with self.assertRaisesMessage(ValidationError,"Undo the Stripe rehearsal match"):
+            bank_account(self.row)
+        with self.assertRaisesMessage(ValidationError,"Undo the Stripe rehearsal match"):
+            payout_plan(self.row.pk,{})
+        self.row.status=ImportRow.REVIEWED
+        self.row.review_data={"classification":"income"}
+        self.row.save(update_fields=["status","review_data"])
+        with self.assertRaisesMessage(ValidationError,"Undo the Stripe rehearsal match"):
+            bank_plan(self.row.pk,{})
+        self.assertNotIn("bank:"+str(self.row.pk),[x[0] for x in candidates()])
+        self.assertFalse(JournalEntry.objects.exists())
+
+    def test_woo_candidates_protected_and_restored(self):
+        from .models import WooOrderImport
+        from .woo_payouts import candidates
+        order=WooOrderImport.objects.create(source_order_id=100,order_date=self.day,woo_status="completed",
+            payment_method="Stripe",payment_reference="ch_example",total=Decimal("16.53"),
+            payload={"currency":"USD","date_paid":"2026-12-02T09:00:00"})
+        self.assertIn(self.row.pk,[r.pk for r in candidates(order)])
+        m=self.confirm()
+        self.assertNotIn(self.row.pk,[r.pk for r in candidates(order)])
+        undo_match(m.pk,self.user,"Correction",confirmed=True)
+        self.assertIn(self.row.pk,[r.pk for r in candidates(order)])
+
+    def test_second_payout_cannot_reuse_deposit(self):
+        self.confirm()
+        self.payout["id"]="po_other"
+        with self.assertRaises(ValidationError):
+            self.confirm()
+
+    def test_undo_does_not_erase_history(self):
+        m=self.confirm()
+        undo_match(m.pk,self.user,"Correction",confirmed=True)
+        self.confirm()
+        self.assertEqual(StripeAPIRehearsalMatch.objects.count(),2)
+        self.assertEqual(StripeAPIRehearsalMatch.objects.filter(undone_at__isnull=True).count(),1)
