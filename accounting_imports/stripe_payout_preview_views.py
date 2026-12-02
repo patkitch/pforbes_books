@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect
+from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -68,10 +69,12 @@ def payouts(request):
                 confirm_match(payload["payout"]["payout_id"],payload["bank"]["id"],
                     {"payout":payload["payout"],"bank":payload["bank"]},request.user,
                     confirmed=request.POST.get("confirm")=="yes")
+                messages.success(request,"Rehearsal match recorded. No ledger entry created.")
                 return redirect("accounting:stripe_payout_preview")
             elif action == "undo_match":
                 undo_match(int(request.POST.get("match_id","")),request.user,request.POST.get("reason",""),
                     confirmed=request.POST.get("confirm")=="yes")
+                messages.success(request,"Rehearsal match undone; history retained.")
                 return redirect("accounting:stripe_payout_preview")
             elif action == "preview":
                 form = PayoutForm(request.POST)
