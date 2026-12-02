@@ -185,6 +185,7 @@ def inbox(request):
         item.can_match_existing = tab=="review" and match_eligible(item)
         item.quick_initial,item.suggestion = (item.review_data,"") if item.review_data else suggest(item) if item.quick_expense else ({}, "")
         item.post_key = next((key for key in ("bank:"+str(item.pk), "payout:"+str(item.pk)) if key in ready_keys), "")
+        item.api_rehearsal_matched = item.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists()
         item.stripe_group_id=groups.get(item.pk)
         item.stripe_payment_id = stripe_payouts.get(item.pk)
         item.payout_order_id = payouts.get(item.pk)
@@ -227,7 +228,7 @@ def change_status(request, pk):
     if row_posted(row.pk):
         return HttpResponseBadRequest("Posted source is locked; use journal correction.")
     from .stripe_groups import active_group
-    if active_payout(row.pk) or active_stripe_payout(row.pk) or active_group(row.pk):
+    if active_payout(row.pk) or active_stripe_payout(row.pk) or active_group(row.pk) or row.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists():
         return HttpResponseBadRequest("Undo the payout match before changing status.")
     if active_match(row.pk).exists():
         return HttpResponseBadRequest("Undo the payment match before changing status.")
@@ -251,7 +252,7 @@ def change_status(request, pk):
 def _undo_allowed(batch, rows):
     return not batch.undone_at and bool(rows) and all(
         row.status == ImportRow.PENDING and not row.review_data and not row.note
-        and row.account_id == batch.account_id and not (row.bank_payment_matches.exists() or row.card_payment_matches.exists() or row.woo_payout_matches.exists() or row.stripe_payout_matches.exists() or row.stripe_group_matches.exists()) for row in rows
+        and row.account_id == batch.account_id and not (row.bank_payment_matches.exists() or row.card_payment_matches.exists() or row.woo_payout_matches.exists() or row.stripe_payout_matches.exists() or row.stripe_group_matches.exists() or row.stripe_api_rehearsal_matches.exists()) for row in rows
     )
 
 
@@ -297,6 +298,7 @@ def exclusion_allowed(row):
         and not row.review_data and not row_posted(row.pk)
         and not active_match(row.pk).exists() and not active_payout(row.pk)
         and not active_stripe_payout(row.pk) and not active_group(row.pk)
+        and not row.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists()
         and not has_documents(row))
 
 @require_POST
