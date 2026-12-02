@@ -42,6 +42,8 @@ def account(pk,types):
     return a
 
 def bank_account(row):
+    if row.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists():
+        fail("Undo the Stripe rehearsal match before ledger posting.")
     from .plaid_posting_guard import assert_current
     assert_current(row)
     if not eligible_import_accounts().filter(pk=row.account_id).exists():
