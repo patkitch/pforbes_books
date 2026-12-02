@@ -359,3 +359,29 @@ class StripeAPIRehearsalMatch(models.Model):
             models.UniqueConstraint(fields=["payout_id"],condition=models.Q(undone_at__isnull=True),name="unique_active_api_rehearsal_payout"),
             models.UniqueConstraint(fields=["bank_row"],condition=models.Q(undone_at__isnull=True),name="unique_active_api_rehearsal_bank"),
         ]
+
+
+class StripeRetrievedSource(models.Model):
+    """Durable source list evidence; never a posting or receipt authorization."""
+    kind = models.CharField(max_length=12, choices=[("sale","Sale"),("payout","Payout")])
+    external_id = models.CharField(max_length=180)
+    created_day = models.DateField()
+    summary = models.JSONField()
+    first_retrieved_at = models.DateTimeField(auto_now_add=True)
+    last_retrieved_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_day","-pk"]
+        constraints = [models.UniqueConstraint(fields=["kind","external_id"],name="unique_stripe_retrieved_source")]
+
+
+class StripeRetrievalRun(models.Model):
+    """Successful retrieval history, including empty results."""
+    kind = models.CharField(max_length=12, choices=[("sale","Sale"),("payout","Payout")])
+    start_day = models.DateField(null=True,blank=True)
+    end_day = models.DateField(null=True,blank=True)
+    retrieved_count = models.PositiveIntegerField()
+    new_count = models.PositiveIntegerField()
+    has_more = models.BooleanField(default=False)
+    actor = models.ForeignKey("auth.User",on_delete=models.PROTECT)
+    completed_at = models.DateTimeField(auto_now_add=True)
