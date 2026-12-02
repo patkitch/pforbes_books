@@ -12,6 +12,7 @@ from .stripe_sales_preview import preview_charge
 from .stripe_api_client import StripeReadError, get, credentials
 from .models import WooOrderImport, StripePaymentImport
 from .stripe_api_staging import stage_preview, fields_for
+from .stripe_retrieval_history import save_retrieval, saved_rows, latest_run
 
 
 LOCAL = ZoneInfo("America/Chicago")
@@ -47,7 +48,7 @@ class PreviewForm(forms.Form):
 def sales_preview(request):
     form = PreviewForm()
     dates = DateFilter(initial={"start": "2026-12-01", "end": timezone.localdate(timezone=LOCAL)})
-    sales = []
+    sales = saved_rows("sale")
     result = None
     error = None
     more = False
@@ -67,10 +68,14 @@ def sales_preview(request):
                 if not isinstance(page.get("data"), list):
                     raise StripeReadError("Unexpected Stripe list response.")
                 more = bool(page.get("has_more"))
+                downloaded = []
                 for c in page["data"]:
                     if c.get("livemode") is True and c.get("currency") == "usd" and c.get("status") == "succeeded" and c.get("paid") is True and c.get("captured") is True:
                         from .stripe_sales_preview import money
-                        sales.append({"id": c["id"], "date": datetime.fromtimestamp(c["created"], LOCAL).date(), "amount": money(c.get("amount_captured")), "description": c.get("description") or "", "name": (c.get("billing_details") or {}).get("name") or ""})
+                        downloaded.append({"id": c["id"], "date": datetime.fromtimestamp(c["created"], LOCAL).date(), "amount": money(c.get("amount_captured")), "description": c.get("description") or "", "name": (c.get("billing_details") or {}).get("name") or ""})
+                run = save_retrieval("sale", downloaded, dates.cleaned_data, more, request.user)
+                notice = f"Retrieved {run.retrieved_count} payments; {run.new_count} new. Saved for review."
+                sales = saved_rows("sale", dates.cleaned_data.get("start"), dates.cleaned_data.get("end"))
             elif request.POST.get("action") in ("preview", "stage"):
                 form = PreviewForm(request.POST)
                 if form.is_valid():
@@ -98,4 +103,4 @@ def sales_preview(request):
             error = str(exc)
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             error = "Unexpected Stripe response; nothing imported."
-    return render(request, "accounting_imports/stripe_sales_preview.html", {"form": form, "sales": sales, "result": result, "error": error, "enabled": enabled, "more": more, "notice": notice, "dates": dates})
+    return render(request, "accounting_imports/stripe_sales_preview.html", {"form": form, "sales": sales, "result": result, "error": error, "enabled": enabled, "more": more, "notice": notice, "dates": dates, "last_run": latest_run("sale")})
