@@ -90,7 +90,7 @@ def payouts(request):
                     result["history"] = StripeAPIRehearsalMatch.objects.filter(payout_id=result["id"]).select_related("bank_row","created_by","undone_by").order_by("-created_at")
                     result["match_enabled"] = getattr(settings,"STRIPE_API_REHEARSAL_MATCH_ENABLED",False)
                     from .stripe_api_reserve import reserve_enabled
-                    if result["match_enabled"] and result["arrival"] >= REHEARSAL_START and not result["has_other"] and (not result["held_change"] or reserve_enabled()) and (any(i["charge"] for i in result["items"]) or (reserve_enabled() and result["held_change"]<0)):
+                    if result["match_enabled"] and result["arrival"] >= REHEARSAL_START and (not result["has_other"] or getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)) and (not result["held_change"] or reserve_enabled()) and (any(i["charge"] for i in result["items"]) or (reserve_enabled() and result["held_change"]<0)):
                         for candidate in result["bank_candidates"]:
                             row = ImportRow.objects.filter(pk=candidate["id"]).first()
                             if row and row.transaction_date >= REHEARSAL_START:
