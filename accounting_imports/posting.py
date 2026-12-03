@@ -204,6 +204,13 @@ def sale_plan(kind,pk,cfg,locked=False):
     if fee: plan.line(account(cfg.get("processor_fee"),EXPENSE),fee)
     return plan.check()
 
+def owner_draw_account(pk):
+    a=account(pk,("equity",))
+    if not re.search(r"owner.*(draw|distribution|withdrawal)|partner.*distribution",a.name,re.I):
+        fail("Choose an Owner Draw equity account.")
+    return a
+
+
 def bank_plan(pk,cfg,locked=False):
     row=lock(ImportRow.objects,locked).get(pk=pk)
     if row.status!=ImportRow.REVIEWED or row.batch.undone_at:
@@ -242,7 +249,7 @@ def bank_plan(pk,cfg,locked=False):
             if not business: fail("No business expense.")
             plan.line(a,-(business if a.account_type=="liability" else n))
             if a.account_type=="asset" and business<n:
-                fail("Mixed purchase from a business bank requires an explicit owner draw allocation; do not omit cash movements.")
+                plan.line(owner_draw_account(d.get("personal_draw_account")),n-business)
         plan.receipts=list(Receipt.objects.filter(source="bank_document",source_reference__startswith=str(pk)+":"))
         if d.get("receipt"):
             r=Receipt.objects.filter(pk=d["receipt"]).first()
@@ -276,8 +283,8 @@ def bank_plan(pk,cfg,locked=False):
         if d.get("payment_funding")=="personal":
             fail("A personal-funded card payment cannot consume a business bank withdrawal. Use the card-side Owner Investment workflow.")
         elif d.get("payment_funding")=="business":
-            if portion!=n: fail("Mixed card payment from a business bank requires a separate owner draw allocation.")
-            plan.line(a,-portion)
+            if portion<n: plan.line(owner_draw_account(d.get("personal_draw_account")),n-portion)
+            plan.line(a,-n)
         else: fail("Funding source missing.")
     elif kind=="personal_card_payment":
         if a.account_type!="liability" or row.amount<=0 or not re.search(r"\b(?:payment|pymt|pmt)\b",row.description,re.I):
