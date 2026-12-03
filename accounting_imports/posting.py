@@ -1,6 +1,7 @@
 """Explicit local import posting. All entries use the core balanced journal service."""
 from dataclasses import dataclass, field
 from datetime import date
+import re
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from django.core.exceptions import ValidationError
@@ -279,11 +280,12 @@ def bank_plan(pk,cfg,locked=False):
             plan.line(a,-portion)
         else: fail("Funding source missing.")
     elif kind=="personal_card_payment":
-        if a.account_type!="liability" or row.amount<=0 or not __import__("re").search(r"\b(?:payment|pymt|pmt)\b",row.description,__import__("re").I):
+        if a.account_type!="liability" or row.amount<=0 or not re.search(r"\b(?:payment|pymt|pmt)\b",row.description,re.I):
             fail("Select an incoming credit card payment made from personal funds.")
         portion=money(d.get("payment_business"))
         if not ZERO<portion<=n: fail("Invalid business portion of card payment.")
         equity=account(d.get("payment_equity"),("equity",))
+        if not re.search(r"owner.*(investment|contribution)|capital contribution",equity.name,re.I): fail("Choose Owner Investment.")
         plan.line(a,portion)
         plan.line(equity,-portion)
     elif kind in ("owner_contribution","owner_draw"):
