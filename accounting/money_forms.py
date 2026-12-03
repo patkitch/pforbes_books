@@ -11,7 +11,7 @@ from django import forms
 
 from .models import Account
 from accounting_contacts.models import Customer, Vendor
-from .period_controls import period_is_locked, LEDGER_START
+from .period_controls import period_is_locked, ledger_start, ledger_start_message
 
 
 MOVEMENT_TYPES = (
@@ -40,7 +40,7 @@ def valid_account_types(kind):
 class MoneyMovementForm(forms.Form):
     kind = forms.ChoiceField(choices=MOVEMENT_TYPES, label="Transaction type")
     date = forms.DateField(
-        initial=LEDGER_START,
+        initial=ledger_start,
         widget=forms.DateInput(attrs={"type": "date"}),
     )
     payee = forms.CharField(max_length=200, required=False, label="Payee / institution")
@@ -70,7 +70,9 @@ class MoneyMovementForm(forms.Form):
 
     def clean(self):
         result = super().clean()
-        if result.get("date") and period_is_locked(result["date"]):
+        if result.get("date") and result["date"] < ledger_start():
+            self.add_error("date", ledger_start_message())
+        elif result.get("date") and period_is_locked(result["date"]):
             self.add_error("date", "This accounting period is locked.")
         kind = result.get("kind")
         if result.get("vendor") and result.get("customer"):
@@ -88,6 +90,4 @@ class MoneyMovementForm(forms.Form):
             self.add_error("credit_account", "Paying/credit account is not valid for this transaction type.")
         if debit and credit and debit.pk == credit.pk:
             self.add_error("credit_account", "Use two different accounts.")
-        if result.get("date") and result["date"] < LEDGER_START:
-            self.add_error("date", "This new ledger begins January 1, 2026.")
         return result
