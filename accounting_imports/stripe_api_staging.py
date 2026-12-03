@@ -73,3 +73,15 @@ def eligible_direct_draft(payment):
     return not WooOrderImport.objects.filter(refs).exists() and not re.search(
         r"\border\s*#?\s*\d+|\bO\s*#\d+", payment.description + " " +
         payment.source_details.get("statement_descriptor", ""), re.I)
+
+
+def verify_current_payment(payment):
+    """Re-fetch source evidence before approval; fail closed on any change."""
+    from .stripe_sales_preview import preview_charge
+    result=preview_charge(payment.charge_id)
+    fields=fields_for(result)
+    if any(getattr(payment,k)!=v for k,v in fields.items() if k!="payout_id"):
+        raise StripeReadError("Stripe source changed; review the payment before approval.")
+    if not eligible_direct_draft(payment):
+        raise StripeReadError("Payment is not an eligible direct sale.")
+    return result
