@@ -56,6 +56,7 @@ urlpatterns = [
     path("imports/woocommerce/<int:pk>/", woo_views.woo_detail, name="woo_detail"),
     path("imports/woocommerce/<int:pk>/action/", woo_views.woo_action, name="woo_action"),
     path("imports/rows/<int:pk>/existing/", ledger_match.match_existing, name="match_existing"),
+    path("imports/rows/<int:pk>/existing/undo/", ledger_match.undo_existing, name="undo_existing"),
     path("imports/rows/<int:pk>/quick-expense/", inline_views.quick_expense, name="quick_expense"),
     path("imports/rows/<int:pk>/match/", payment_matching.match_payment, name="payment_match"),
     path("imports/rows/<int:pk>/review/", bank_review.review, name="bank_review"),
