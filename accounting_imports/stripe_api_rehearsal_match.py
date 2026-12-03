@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
 from django.utils import timezone
 from .models import ImportRow, StripeAPIRehearsalMatch
-from .stripe_api_staging import REHEARSAL_START
+from .stripe_api_staging import import_start
 from .stripe_payout_preview import preview_payout
 from .stripe_bank_candidates import bank_candidates
 from .plaid_posting_guard import assert_current
@@ -47,7 +47,7 @@ def confirm_match(payout_id, bank_id, expected, actor, *, confirmed=False):
     payout = preview_payout(payout_id)
     payout["arrival"] = datetime.fromtimestamp(payout["arrival_date"],LOCAL).date()
     snapshot = payout_snapshot(payout)
-    if payout["arrival"] < REHEARSAL_START:
+    if payout["arrival"] < import_start():
         raise ValidationError("Historical payouts are preview only.")
     from .stripe_api_reserve import reserve_enabled, movement
     if (payout["has_other"] and not getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)) or (payout["held_change"] != 0 and not reserve_enabled()):
@@ -59,7 +59,7 @@ def confirm_match(payout_id, bank_id, expected, actor, *, confirmed=False):
     try:
         with transaction.atomic():
             row = ImportRow.objects.select_for_update().get(pk=bank_id)
-            if row.transaction_date < REHEARSAL_START:
+            if row.transaction_date < import_start():
                 raise ValidationError("Historical deposits are preview only.")
             assert_current(row,lock=True)
             evidence = {"payout":snapshot,"bank":bank_snapshot(row)}
