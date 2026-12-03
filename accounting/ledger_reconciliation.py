@@ -28,7 +28,8 @@ def lines_at(account,end):
         entry__status="posted",entry__date__lte=end).select_related("entry").order_by("entry__date","pk")]
 
 def prior_review(account):
-    return history(account).order_by("-end","-pk").first()
+    reopened=StatementReview.objects.filter(account_id=account.pk,snapshot__kind="ledger_reconciliation_reopen_v1").values_list("snapshot",flat=True)
+    return history(account).exclude(pk__in=[s["review"] for s in reopened]).order_by("-end","-pk").first()
 
 def calculation(account,start,end,target,selected,*,business_only=False):
     if start<LEDGER_START or start>end: raise ValidationError("Invalid statement period.")
@@ -85,6 +86,19 @@ def reconcile(request):
             rows=[{**r,"checked":r["id"] in selected} for r in result["ledger_lines"] if r["id"] not in previous]
             if action=="preview" and Decimal(result["difference"])==ZERO:
                 token=signing.dumps(dict(user=request.user.pk,result=result,evidence=d["evidence"]),salt=SALT,compress=True)
+        elif action=="reopen":
+            if request.POST.get("confirm")!="yes": raise ValidationError("Explicit confirmation required.")
+            reason=request.POST.get("reason","").strip()
+            if not reason or len(reason)>500: raise ValidationError("Enter a correction reason (up to 500 characters).")
+            item=history().filter(pk=int(request.POST.get("review",""))).first()
+            if not item: raise ValidationError("Reconciliation unavailable.")
+            a=Account.objects.select_for_update().get(pk=item.account_id)
+            latest=prior_review(a)
+            if not latest or latest.pk!=item.pk: raise ValidationError("Reopen the latest completed period first.")
+            from .period_controls import ensure_open_period
+            ensure_open_period(item.start,lock=True)
+            StatementReview.objects.create(account_id=a.pk,start=item.start,end=item.end,snapshot={"kind":"ledger_reconciliation_reopen_v1","review":item.pk},evidence=reason,actor=request.user)
+            return redirect("accounting:ledger_reconciliation")
         elif action=="save":
             payload=signing.loads(request.POST.get("token",""),salt=SALT,max_age=900)
             if payload["user"]!=request.user.pk or request.POST.get("confirm")!="yes":
@@ -100,9 +114,13 @@ def reconcile(request):
     except (ValidationError,ValueError,TypeError,KeyError,signing.BadSignature) as exc:
         error="; ".join(exc.messages) if isinstance(exc,ValidationError) else "Invalid or expired reconciliation. Preview again."
     saved=[]
+    reopened={s["review"]:s for s in StatementReview.objects.filter(snapshot__kind="ledger_reconciliation_reopen_v1").values("pk","evidence","actor__username","created_at","snapshot") for s in [{**s,"review":s["snapshot"]["review"]}]}
     for item in history().order_by("-end","-pk")[:50]:
         a=Account.objects.filter(pk=item.account_id).first()
         item.account_label=str(a) if a else "Unavailable account"
         item.current=bool(a and lines_at(a,item.end)==item.snapshot["ledger_lines"])
+        item.reopened=reopened.get(item.pk)
+        latest=prior_review(a) if a else None
+        item.can_reopen=bool(latest and latest.pk==item.pk)
         saved.append(item)
     return render(request,"accounting/ledger_reconciliation.html",dict(form=form,rows=rows,result=result,token=token,error=error,history=saved))
