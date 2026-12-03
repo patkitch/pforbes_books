@@ -6,11 +6,15 @@ from django.http import HttpResponseBadRequest
 from django.contrib import messages
 from .database_backup import create_backup,list_backups,storage,valid_key,BUCKET,BackupError
 
+from .backup_run_history import list_runs
+
 @never_cache
 @staff_member_required(login_url="/admin/login/")
 def backups(request):
     error=""
     rows=[]
+    runs=[]
+    history_error=''
     try:
         if request.method=="POST":
             if not request.user.is_superuser or request.POST.get("confirm")!="yes":
@@ -33,4 +37,9 @@ def backups(request):
         error=str(exc)
     except Exception:
         error="Backup storage or database verification failed. No successful backup is claimed."
-    return render(request,"accounting/database_backups.html",dict(rows=rows,error=error))
+    if request.user.is_superuser:
+        try:
+            runs=list_runs()
+        except Exception:
+            history_error="Scheduled run history unavailable. Check scheduler logs."
+    return render(request,"accounting/database_backups.html",dict(rows=rows,error=error,runs=runs,history_error=history_error))
