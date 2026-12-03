@@ -3,6 +3,8 @@ import re
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from django import forms
+from django.conf import settings
+from django.db.models import Q
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction, IntegrityError
 from django.http import HttpResponseBadRequest
@@ -18,23 +20,33 @@ def active_adjustments(payout_id):
     return StripeAdjustment.objects.filter(payout_id=payout_id,voided_at__isnull=True)
 
 def payout_matched(payout_id):
-    return (StripeGroupMatch.objects.filter(payout_id=payout_id,undone_at__isnull=True).exists() or
+    from .models import StripeAPIRehearsalMatch
+    return (StripeAPIRehearsalMatch.objects.filter(payout_id=payout_id,undone_at__isnull=True).exists() or StripeGroupMatch.objects.filter(payout_id=payout_id,undone_at__isnull=True).exists() or
         StripePayoutMatch.objects.filter(payout_id=payout_id,undone_at__isnull=True).exists() or
         WooPayoutMatch.objects.filter(undone_at__isnull=True,order__source_order_id__in=StripePaymentImport.objects.filter(payout_id=payout_id,woo_order_number__isnull=False).values("woo_order_number")).exists())
+
+def original_order(p):
+    refs=Q(payment_reference=p.charge_id)
+    if p.source_details.get("payment_intent"): refs|=Q(payment_reference=p.source_details["payment_intent"])
+    if p.woo_order_number: refs|=Q(source_order_id=p.woo_order_number)
+    orders=list(WooOrderImport.objects.filter(refs)[:2])
+    if len(orders)>1 or (p.woo_order_number and not orders): raise forms.ValidationError("Original WooCommerce sale is unresolved.")
+    return orders[0] if orders else None
+
 
 def allocation(p):
     if p.currency.upper()!="USD" or not p.captured or p.gross<=0 or p.review_data.get("state")=="excluded":
         raise forms.ValidationError("Original payment is not an eligible USD business payment.")
-    if p.woo_order_number:
-        o=WooOrderImport.objects.filter(source_order_id=p.woo_order_number).first()
+    o=original_order(p)
+    if o:
         if not o or o.total!=p.gross or o.review_status==WooOrderImport.EXCLUDED or processor_for(o)!="Stripe" or o.payload.get("currency")!="USD" or (o.payment_reference.startswith("ch_") and o.payment_reference!=p.charge_id):
             raise forms.ValidationError("Original WooCommerce sale is unresolved.")
-        if StripePaymentImport.objects.filter(woo_order_number=p.woo_order_number,captured=True).exclude(pk=p.pk).exists():
+        if __import__("accounting_imports.stripe_api_staging",fromlist=["associated_payments"]).associated_payments(o).exclude(pk=p.pk).exists():
             raise forms.ValidationError("Multiple charges for original order require separate review.")
         values=(o.total-o.shipping_total-o.tax_total,o.shipping_total,o.tax_total)
     else:
         data=p.review_data
-        if p.source_details.get("site_url") or WooOrderImport.objects.filter(payment_reference=p.charge_id).exists() or data.get("state")!="reviewed" or not Receipt.objects.filter(pk=data.get("receipt_id"),source="stripe_direct",source_reference=p.charge_id,amount=p.gross).exists():
+        if p.source_details.get("site_url") or WooOrderImport.objects.filter(payment_reference=p.charge_id).exists() or data.get("state") not in (("reviewed","api_draft") if p.source_details.get("api_preview_only") else ("reviewed",)) or not Receipt.objects.filter(pk=data.get("receipt_id"),source="stripe_direct",source_reference=p.charge_id,amount=p.gross).exists():
             raise forms.ValidationError("Original direct sale must have a verified receipt.")
         try:
             values=(Decimal(str(data["unit_price"]))*int(data["quantity"]),Decimal(str(data["shipping"])),Decimal(str(data["tax"])))
@@ -99,7 +111,8 @@ def review(request):
                 # Lock imported charges for the affected payout and original payment.
                 locked=list(StripePaymentImport.objects.select_for_update().filter(payout_id=d["payout_id"]).order_by("pk"))
                 p=StripePaymentImport.objects.select_for_update().filter(charge_id=charge).first() if charge else None
-                if not locked or payout_matched(d["payout_id"]):
+                api_enabled=getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)
+                if (not locked and not api_enabled) or payout_matched(d["payout_id"]):
                     raise forms.ValidationError("Import the affected payout charges first and undo any existing match for that payout.")
                 if charge:
                     if not p or d["day"]<p.created_utc.astimezone(ZoneInfo("America/Chicago")).date():
@@ -110,7 +123,13 @@ def review(request):
                         if sum((getattr(a,k) for a in existing),ZERO)+d[k]>limit:
                             raise forms.ValidationError("Cumulative refund exceeds original "+k+" amount.")
                 with transaction.atomic():
-                    StripeAdjustment.objects.create(payment=p,created_by=request.user,**d)
+                    adjustment=StripeAdjustment(payment=p,created_by=request.user,**d)
+                    if api_enabled:
+                        from .stripe_api_adjustments import verify_adjustment
+                        from .stripe_api_staging import REHEARSAL_START
+                        if adjustment.day<REHEARSAL_START: raise forms.ValidationError("Historical adjustments are preview only.")
+                        verify_adjustment(adjustment)
+                    adjustment.save()
             except IntegrityError:
                 form.add_error(None,"Balance transaction or refund ID already recorded, including voided records.")
             except forms.ValidationError as e:
