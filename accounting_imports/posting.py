@@ -88,8 +88,6 @@ class Plan:
     def check(self):
         if existing(self.key):
             fail("Source already posted; use journal correction, not reposting.")
-        if self.day<LEDGER_START:
-            fail("Transaction predates the test ledger.")
         ensure_open_period(self.day)
         if len(self.lines)<2 or sum((d-c for a,d,c in self.lines),ZERO)!=0:
             fail("Proposed journal is not balanced.")
