@@ -39,7 +39,14 @@ def tax_export(request,fmt):
     raw=account_balances(end=end)
     for a in tax_authorities():
         q=quarterly_summary(year=year,quarter=quarter,authority=a)
-        rows.extend([(str(a),None),("Payments recorded for quarter",q["paid"]),("Ledger payable at quarter end",-raw.get(a.pk,Decimal("0")))])
+        from .tax_liability import liability_review
+        liability=liability_review(a,start,end,report)
+        rows.append((str(a),None))
+        rows.append(("Payments assigned to filing quarter",q["paid"]))
+        for k in ("opening","net_sales_tax","payments","other","closing","verified","unclassified","difference"):
+            rows.append((k.replace("_"," ").title(),liability[k]))
+        for line in liability["details"]:
+            rows.append((f"{line['day']} | Journal #{line['journal']} | {line['category']}",line["amount"]))
     return export(rows,f"sales_tax_workpaper_{year}_Q{quarter}",fmt)
 
 @staff_member_required(login_url="/admin/login/")
