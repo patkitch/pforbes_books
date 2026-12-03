@@ -49,9 +49,12 @@ def confirm_match(payout_id, bank_id, expected, actor, *, confirmed=False):
     snapshot = payout_snapshot(payout)
     if payout["arrival"] < REHEARSAL_START:
         raise ValidationError("Historical payouts are preview only.")
-    if payout["has_other"] or payout["held_change"] != 0:
+    from .stripe_api_reserve import reserve_enabled, movement
+    if payout["has_other"] or (payout["held_change"] != 0 and not reserve_enabled()):
         raise ValidationError("Non-offsetting reserve movements or other adjustments require separate review.")
-    if not any(i["charge"] for i in payout["items"]):
+    if movement(payout["items"])!=payout["held_change"]:
+        raise ValidationError("Reserve summary disagrees with components.")
+    if not any(i["charge"] for i in payout["items"]) and not (reserve_enabled() and payout["held_change"]<0):
         raise ValidationError("No eligible sale components.")
     try:
         with transaction.atomic():
