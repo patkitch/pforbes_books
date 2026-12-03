@@ -6,7 +6,7 @@ from . import home_views, views, split_views, report_views, report_exports, owne
 
 from . import opening_balances,period_views,reconciliation,tax_directory,tax_allocations,activity_reports,verification_exports
 from .sales_payout_report import sales_payout_report
-from . import ledger_reconciliation, audit_history
+from . import ledger_reconciliation, audit_history, product_report
 
 from accounting_imports import stripe_groups, stripe_adjustments, posting_views, ledger_match, inline_views, tax_review
 
@@ -28,6 +28,7 @@ urlpatterns = [
     path("business-profile/period-controls/",period_views.periods,name="period_controls"),
     path("reports/statement-verification/<int:pk>/<str:fmt>/",verification_exports.statement_export,name="statement_export"),
     path("sales-tax/download/<str:fmt>/",verification_exports.tax_export,name="tax_export"),
+    path("reports/products/",product_report.products,name="product_report"),
     path("reports/audit-history/",audit_history.audit_history,name="audit_history"),
     path("reports/ledger-reconciliation/",ledger_reconciliation.reconcile,name="ledger_reconciliation"),
     path("reports/statement-reconciliation/",reconciliation.reconcile,name="statement_reconciliation"),
