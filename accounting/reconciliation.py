@@ -110,7 +110,7 @@ def reconcile(request):
             except (ValueError,signing.BadSignature) as exc: error=str(exc)
     history=[]
     from datetime import date
-    for review in StatementReview.objects.order_by("-pk")[:50]:
+    for review in StatementReview.objects.exclude(snapshot__kind="ledger_reconciliation_v1").order_by("-pk")[:50]:
         a=eligible_import_accounts().filter(pk=review.account_id).first()
         s=review.snapshot
         review.account_label=str(a) if a else f"Account #{review.account_id}"
