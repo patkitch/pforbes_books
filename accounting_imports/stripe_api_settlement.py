@@ -17,7 +17,7 @@ ZERO=Decimal("0")
 
 def settlement_plan(pk,cfg,locked=False):
     from .posting import Plan, account, clearing, existing, row_posted, fail
-    from .stripe_api_staging import REHEARSAL_START
+    from .stripe_api_staging import import_start
     from accounting.period_controls import ensure_open_period
     from .models import ImportRow
     from accounting.import_preview import eligible_import_accounts
@@ -46,7 +46,7 @@ def settlement_plan(pk,cfg,locked=False):
         raise ValidationError("Unable to verify current payout evidence.") from exc
     if match.snapshot!={"payout":payout_snapshot(payout),"bank":bank_snapshot(row)}:
         fail("Payout or bank evidence changed; review again.")
-    if row.transaction_date<REHEARSAL_START or payout["arrival"]<REHEARSAL_START:
+    if row.transaction_date<import_start() or payout["arrival"]<import_start():
         fail("Historical payouts are preview only.")
     ensure_open_period(row.transaction_date,lock=locked)
     adjustments_enabled=getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)
