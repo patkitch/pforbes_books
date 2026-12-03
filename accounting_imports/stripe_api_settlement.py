@@ -17,6 +17,8 @@ ZERO=Decimal("0")
 
 def settlement_plan(pk,cfg,locked=False):
     from .posting import Plan, account, clearing, existing, row_posted, fail
+    from .stripe_api_staging import REHEARSAL_START
+    from accounting.period_controls import ensure_open_period
     from .models import ImportRow
     from accounting.import_preview import eligible_import_accounts
     from .payment_matching import active_match, has_documents
@@ -35,7 +37,7 @@ def settlement_plan(pk,cfg,locked=False):
     assert_current(row,lock=locked)
     if active_match(row.pk).exists() or active_payout(row.pk) or active_stripe_payout(row.pk) or active_group(row.pk) or has_documents(row):
         fail("Deposit belongs to another workflow.")
-    if not eligible_import_accounts().filter(pk=row.account_id,account_type="asset").exists():
+    if row.batch.account_id!=row.account_id or not eligible_import_accounts().filter(pk=row.account_id,account_type="asset",children__isnull=True).exists():
         fail("Select a valid bank account.")
     try:
         payout=preview_payout(match.payout_id)
@@ -44,6 +46,9 @@ def settlement_plan(pk,cfg,locked=False):
         raise ValidationError("Unable to verify current payout evidence.") from exc
     if match.snapshot!={"payout":payout_snapshot(payout),"bank":bank_snapshot(row)}:
         fail("Payout or bank evidence changed; review again.")
+    if row.transaction_date<REHEARSAL_START or payout["arrival"]<REHEARSAL_START:
+        fail("Historical payouts are preview only.")
+    ensure_open_period(row.transaction_date,lock=locked)
     if payout["has_other"] or payout["held_change"] or row.amount!=payout["amount"]:
         fail("Non-offsetting reserves or adjustments require separate accounting.")
     clear=clearing(cfg,"Stripe")
@@ -51,7 +56,8 @@ def settlement_plan(pk,cfg,locked=False):
     total=ZERO
     for item in payout["items"]:
         if not item["charge"]: continue
-        payment=StripePaymentImport.objects.filter(charge_id=item["source"]).first()
+        payments=StripePaymentImport.objects.select_for_update() if locked else StripePaymentImport.objects
+        payment=payments.filter(charge_id=item["source"]).first()
         if not payment or payment.gross!=item["gross"] or payment.fee!=item["fee"] or payment.refunded:
             fail("Stage and verify every constituent payment first.")
         from django.db.models import Q
@@ -69,6 +75,9 @@ def settlement_plan(pk,cfg,locked=False):
             entry=existing("woo:"+str(orders[0].pk))
         else:
             entry=direct
+        if entry and locked:
+            from accounting.models import JournalEntry
+            entry=JournalEntry.objects.select_for_update().get(pk=entry.pk)
         if not entry or entry.status!="posted" or entry.reversed_by_entry_id or entry.date>row.transaction_date or entry.pk in seen:
             fail("Post each unique constituent sale before settling the deposit.")
         if sum((l.debit-l.credit for l in entry.lines.filter(account=clear)),ZERO)!=item["net"]:
