@@ -7,10 +7,11 @@ class Command(BaseCommand):
 
     def add_arguments(self,parser):
         parser.add_argument("--daily",action="store_true")
+        parser.add_argument("--retention",action="store_true",help="Preview scheduled cleanup; delete only if explicitly enabled in environment.")
 
     def handle(self,*args,**options):
         try:
-            key=create_backup("scheduled backup",daily=options["daily"])
+            key=create_backup("scheduled backup",daily=options["daily"],retention=options["retention"])
         except BackupError as exc:
             raise CommandError(str(exc)) from None
         except Exception:
