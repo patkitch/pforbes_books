@@ -50,7 +50,7 @@ def confirm_match(payout_id, bank_id, expected, actor, *, confirmed=False):
     if payout["arrival"] < REHEARSAL_START:
         raise ValidationError("Historical payouts are preview only.")
     from .stripe_api_reserve import reserve_enabled, movement
-    if payout["has_other"] or (payout["held_change"] != 0 and not reserve_enabled()):
+    if (payout["has_other"] and not getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)) or (payout["held_change"] != 0 and not reserve_enabled()):
         raise ValidationError("Non-offsetting reserve movements or other adjustments require separate review.")
     if movement(payout["items"])!=payout["held_change"]:
         raise ValidationError("Reserve summary disagrees with components.")
