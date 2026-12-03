@@ -31,7 +31,7 @@ class SalesMonthField(forms.DateField):
 class BankReviewForm(forms.Form):
     classification = forms.ChoiceField(choices=[
         ("", "Choose classification"), ("expense", "Business expense"), ("income", "Business income"),
-        ("gallery", "Gallery commission deposit"), ("card_payment", "Credit card payment"), ("split", "Split purchase — business / personal"), ("vendor_credit", "Vendor credit / purchase refund"), ("owner_contribution", "Owner contribution"), ("owner_draw", "Owner draw"), ("transfer", "Bank transfer — outgoing"), ("personal", "Personal — exclude"), ("deferred", "Other — needs further review"),
+        ("gallery", "Gallery commission deposit"), ("card_payment", "Credit card payment — business bank"), ("personal_card_payment", "Credit card payment — personal funds / Owner Investment"), ("split", "Split purchase — business / personal"), ("vendor_credit", "Vendor credit / purchase refund"), ("owner_contribution", "Owner contribution"), ("owner_draw", "Owner draw"), ("transfer", "Bank transfer — outgoing"), ("personal", "Personal — exclude"), ("deferred", "Other — needs further review"),
     ])
     vendor = forms.ModelChoiceField(queryset=Vendor.objects.none(), required=False)
     new_vendor = forms.CharField(max_length=200, required=False, label="Add new vendor (if not listed)")
@@ -95,7 +95,7 @@ class BankReviewForm(forms.Form):
         if kind != "gallery":
             for key in ("gallery_name", "gallery_period", "gallery_received", "gallery_gross", "gallery_rate", "gallery_income", "gallery_commission_account"):
                 data[key] = None
-        if kind != "card_payment":
+        if kind not in ("card_payment","personal_card_payment"):
             for key in ("payment_card", "payment_funding", "payment_equity", "payment_business"):
                 data[key] = None
         if kind == "personal":
@@ -143,6 +143,16 @@ class BankReviewForm(forms.Form):
                     data["gallery_commission"] = commission
             if vendor or name or category or attachment or data.get("remember"):
                 self.add_error("classification", "Use the gallery-specific fields instead of ordinary purchase fields.")
+        elif kind == "personal_card_payment":
+            if self.row.amount<=0 or not eligible_import_accounts().filter(pk=self.row.account_id,account_type="liability").exists() or not re.search(r"\b(?:payment|pymt|pmt)\b",self.row.description,re.I):
+                self.add_error("classification","Select a positive card-side payment from personal funds.")
+            if not data.get("payment_equity"):
+                self.add_error("payment_equity","Select Owner Investment.")
+            portion=data.get("payment_business")
+            if portion is None or portion>self.row.amount:
+                self.add_error("payment_business","Enter the business portion of the card payment.")
+            if vendor or name or category or attachment or data.get("remember") or data.get("payment_card") or data.get("payment_funding"):
+                self.add_error("classification","Use only the business portion and Owner Investment fields.")
         elif kind == "card_payment":
             source = eligible_import_accounts().filter(pk=self.row.account_id, account_type="asset").first()
             if not source or self.row.amount >= 0:
@@ -155,15 +165,15 @@ class BankReviewForm(forms.Form):
                 if stated and (not selected or stated.group(1) != selected.group(1)):
                     self.add_error("payment_card", f"Bank description identifies card ending in {stated.group(1)}. Select the matching card.")
             funding = data.get("payment_funding")
-            if funding not in ("personal", "business"):
-                self.add_error("payment_funding", "Choose the funding source.")
+            if funding != "business":
+                self.add_error("payment_funding", "For a business bank withdrawal choose business funding. Personal funding is recorded on the card side.")
             if funding == "personal" and not data.get("payment_equity"):
                 self.add_error("payment_equity", "Select the Owner Investment equity account.")
             if funding == "business" and data.get("payment_equity"):
                 self.add_error("payment_equity", "Business bank funding does not use Owner Investment.")
             portion = data.get("payment_business")
-            if portion is None or portion > abs(self.row.amount):
-                self.add_error("payment_business", "Enter a positive business portion no greater than the payment.")
+            if portion is None or portion != abs(self.row.amount):
+                self.add_error("payment_business", "Business bank payment must equal the full withdrawal; mixed funding needs separate allocation.")
             if vendor or name or category or attachment or data.get("remember"):
                 self.add_error("classification", "A card payment is not a new purchase or expense. Clear purchase fields.")
         elif kind == "vendor_credit":
