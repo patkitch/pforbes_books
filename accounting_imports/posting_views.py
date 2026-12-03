@@ -43,7 +43,7 @@ class MappingForm(forms.Form):
 def candidates():
     items=[]
     for r in ImportRow.objects.filter(status=ImportRow.REVIEWED):
-        if not row_posted(r.pk) and not r.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists() and r.review_data.get("classification") in ("expense","income","split","gallery","vendor_credit","owner_contribution","owner_draw","transfer","card_payment") and (r.review_data.get("classification")!="card_payment" or r.bank_payment_matches.filter(undone_at__isnull=True).exists()): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
+        if not row_posted(r.pk) and not r.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists() and r.review_data.get("classification") in ("expense","income","split","gallery","vendor_credit","owner_contribution","owner_draw","transfer","card_payment","personal_card_payment") and (r.review_data.get("classification")!="card_payment" or r.bank_payment_matches.filter(undone_at__isnull=True).exists()): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
     for o in WooOrderImport.objects.filter(review_status__in=(WooOrderImport.RECEIPTED,WooOrderImport.PENDING)):
         if eligible_order(o) and not existing("woo:"+str(o.pk)): items.append(("woo:"+str(o.pk),o.order_date,"Woo #"+str(o.source_order_id)+" "+o.customer_name,o.total))
     for p in StripePaymentImport.objects.all():
