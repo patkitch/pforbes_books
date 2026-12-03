@@ -62,7 +62,7 @@ def digest(path):
 def valid_key(key):
     return isinstance(key,str) and KEY_PATTERN.fullmatch(key) is not None
 
-def create_backup(actor, *, daily=False):
+def create_backup(actor, *, daily=False, retention=False):
     # Advisory lock is shared by all web workers and scheduled jobs.
     database_env()
     with connection.cursor() as cursor:
@@ -70,18 +70,24 @@ def create_backup(actor, *, daily=False):
         acquired=cursor.fetchone()[0]
     if not acquired: raise BackupError('Another backup is currently running.')
     try:
+        if retention and not daily:
+            raise BackupError("Retention is restricted to scheduled backups.")
         if daily:
-            today=timezone.localdate()
+            from .backup_retention import LOCAL
+            today=timezone.now().astimezone(LOCAL).date()
             for row in list_backups():
-                if row['verified'] and timezone.localtime(row['created']).date()==today:
+                if row['verified'] and row['kind']=='scheduled' and row['created'].astimezone(LOCAL).date()==today:
                     return None
-        return _create_backup(actor)
+        key = _create_backup(actor, kind="scheduled" if daily else "manual")
+        if retention:
+            apply_retention(key)
+        return key
     finally:
         with connection.cursor() as cursor:
             cursor.execute('SELECT pg_advisory_unlock(%s)',[731920061])
 
 
-def _create_backup(actor):
+def _create_backup(actor, *, kind="manual"):
     from datetime import timezone as utc
     client=storage()
     env=database_env()
@@ -97,7 +103,7 @@ def _create_backup(actor):
         run_tool(["pg_restore","--file",os.devnull,str(archive)],env)
         checksum=digest(archive)
         client.upload_file(str(archive),BUCKET,key,ExtraArgs={"ACL":"private","ContentType":"application/octet-stream",
-            "Metadata":{"sha256":checksum,"database":DATABASE,"actor":str(actor)[:120],"verification":"archive-read"}})
+            "Metadata":{"sha256":checksum,"database":DATABASE,"actor":str(actor)[:120],"verification":"archive-read","kind":kind}})
         info=client.head_object(Bucket=BUCKET,Key=key)
         if info["ContentLength"]!=size or info.get("Metadata",{}).get("sha256")!=checksum:
             raise BackupError("Uploaded backup metadata does not match the archive.")
@@ -111,14 +117,14 @@ def _create_backup(actor):
             ContentType="text/plain")
     return key
 
-def list_backups():
+def list_backups(*, limit=100):
     client=storage()
     result=[]
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=BUCKET,Prefix=PREFIX):
         for obj in page.get("Contents",[]):
             if valid_key(obj["Key"]):result.append(obj)
     rows=[]
-    for obj in sorted(result,key=lambda x:x["LastModified"],reverse=True)[:100]:
+    for obj in sorted(result,key=lambda x:x["LastModified"],reverse=True)[:limit]:
         key=obj["Key"]
         meta=client.head_object(Bucket=BUCKET,Key=key).get("Metadata",{})
         from botocore.exceptions import ClientError
@@ -129,5 +135,30 @@ def list_backups():
         except ClientError as exc:
             if exc.response.get("Error",{}).get("Code") not in ("NoSuchKey","404","NotFound"):raise
             verified=False
-        rows.append(dict(key=key,name=key.rsplit("/",1)[-1],size=obj["Size"],created=obj["LastModified"],verified=verified,actor=meta.get("actor","")))
+        rows.append(dict(key=key,name=key.rsplit("/",1)[-1],size=obj["Size"],created=obj["LastModified"],verified=verified,actor=meta.get("actor",""),kind=meta.get("kind","unknown") if meta.get("database")==DATABASE else "unknown"))
     return rows
+
+def apply_retention(new_key):
+    """Called only under the backup lock after a new archive passes read-back."""
+    import logging
+    from .backup_retention import LOCAL, retention_plan
+    logger = logging.getLogger(__name__)
+    rows = list_backups(limit=None)
+    if not any(r["key"] == new_key and r["verified"] and r["kind"] == "scheduled" for r in rows):
+        raise BackupError("New scheduled backup is not verified; retention skipped.")
+    candidates = [k for k in retention_plan(rows, timezone.now().astimezone(LOCAL).date()) if k != new_key]
+    enabled = os.environ.get("ACCOUNTING_BACKUP_RETENTION_ENABLED") == "yes"
+    logger.warning("Accounting retention %s: %s", "apply" if enabled else "preview", candidates)
+    if not enabled:
+        return
+    client = storage()
+    for key in candidates:
+        if not valid_key(key):
+            raise BackupError("Unexpected retention key; cleanup stopped.")
+        # Recheck explicit ownership/classification immediately before deletion.
+        meta = client.head_object(Bucket=BUCKET, Key=key).get("Metadata", {})
+        if meta.get("database") != DATABASE or meta.get("kind") != "scheduled":
+            raise BackupError("Retention classification changed; cleanup stopped.")
+        client.delete_object(Bucket=BUCKET, Key=key)
+        client.delete_object(Bucket=BUCKET, Key=key+".verified")
+        logger.warning("Accounting scheduled backup expired: %s", key)
