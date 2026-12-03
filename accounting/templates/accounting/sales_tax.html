@@ -14,7 +14,7 @@ td.money,th.money{text-align:right;font-variant-numeric:tabular-nums}.muted{colo
 @media(max-width:650px){.table-wrap{overflow-x:auto}table{min-width:520px}}
 </style></head>
 <body>{% include "accounting/_shell.html" %}<div class="accounting-main"><main>
-<h1>Sales Tax</h1><p><a href="{% url 'accounting:tax_directory' %}">Sales Tax Jurisdictions</a></p><p><a href="{% url 'accounting:sales_tax_sale_new' %}">+ Record sale with sales tax</a></p><p class="muted">Quarterly tax tracking · Kansas and Missouri · Local test only</p>
+<h1>Sales Tax</h1><p><a href="{% url 'accounting:tax_directory' %}">Sales Tax Jurisdictions</a></p><p><a href="{% url 'accounting:sales_tax_sale_new' %}">+ Record sale with sales tax</a></p><p class="muted">Quarterly tax tracking · Kansas and Missouri</p>
 <section><form method="get">
 <label for="year">Year</label><select name="year" id="year">{% for value in year_options %}<option value="{{ value }}"{% if value == year %} selected{% endif %}>{{ value }}</option>{% endfor %}</select>
 <label for="quarter">Quarter</label><select name="quarter" id="quarter">{% for value in quarters %}<option value="{{ value }}"{% if value == quarter %} selected{% endif %}>Q{{ value }}</option>{% endfor %}</select>
@@ -26,7 +26,7 @@ td.money,th.money{text-align:right;font-variant-numeric:tabular-nums}.muted{colo
 {% if report.summary.target_date %}<p><strong>Target payment date:</strong> {{ report.summary.target_date|date:"F j, Y" }}
 <span class="muted">· Your personal target, not the state's statutory deadline</span></p>
 <p class="muted">Your existing preparation reminder: {{ report.summary.prepare_date|date:"F j, Y" }}.</p>{% endif %}
-<div class="table-wrap"><table>
+<h3>Posted tax liability reconciliation</h3><div class="table-wrap"><table><tr><td>Opening payable</td><td class="money">{{ report.liability.opening|floatformat:2 }}</td></tr><tr><td>Net tax on sales and refunds</td><td class="money">{{ report.liability.net_sales_tax|floatformat:2 }}</td></tr><tr><td>Payments during period</td><td class="money">{{ report.liability.payments|floatformat:2 }}</td></tr><tr><td>Other liability movements</td><td class="money">{{ report.liability.other|floatformat:2 }}</td></tr><tr><th>Ending payable</th><th class="money">{{ report.liability.closing|floatformat:2 }}</th></tr><tr><td>Verified jurisdiction tax</td><td class="money">{{ report.liability.verified|floatformat:2 }}</td></tr><tr><td>Tax not yet allocated</td><td class="money">{{ report.liability.unclassified|floatformat:2 }}</td></tr><tr><td>Ledger arithmetic difference</td><td class="money">{{ report.liability.difference|floatformat:2 }}</td></tr></table></div><details><summary>Liability movement detail</summary>{% for row in report.liability.details %}<p>{{ row.day }} · Journal #{{ row.journal }} · {{ row.category }} · {{ row.description }} · {{ row.amount|floatformat:2 }}</p>{% empty %}<p>No posted movements.</p>{% endfor %}</details><h3>Separate sales tax register</h3><div class="table-wrap"><table>
 <tr><td>Total recorded sales</td><td class="money">${{ report.summary.total_sales|floatformat:2 }}</td></tr>
 <tr><td>Nontaxable sales</td><td class="money">${{ report.summary.nontaxable_sales|floatformat:2 }}</td></tr>
 <tr><td>Taxable sales</td><td class="money">${{ report.summary.taxable_sales|floatformat:2 }}</td></tr>
@@ -34,7 +34,7 @@ td.money,th.money{text-align:right;font-variant-numeric:tabular-nums}.muted{colo
 <tr><td>Payments recorded for this quarter</td><td class="money">${{ report.summary.paid|floatformat:2 }}</td></tr>
 <tr><th>Remaining on recorded sales</th><th class="money">${{ report.summary.remaining|floatformat:2 }}</th></tr>
 </table></div>
-<p class="muted">This is a test report of sales entered into the new sales-tax register, not a full import of Stripe, WooCommerce, gallery, or prior QuickBooks activity.</p>
+<p class="muted">This separate register is not the complete ledger-based filing workpaper.</p>
 {% if report.summary.locations %}
 <h3>Sales by recorded location</h3>
 <p class="muted">Locations are the descriptions entered with each sale, not a verified state, county, city, or special district tax allocation. Do not use this section as a jurisdiction-level filing report.</p>
