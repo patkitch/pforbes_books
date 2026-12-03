@@ -10,10 +10,15 @@ from .stripe_api_client import StripeReadError
 REHEARSAL_START = datetime(2026, 12, 1).date()
 
 
+def import_start():
+    from accounting.period_controls import ledger_start
+    return max(REHEARSAL_START,ledger_start())
+
+
 def fields_for(result):
     created = datetime.fromtimestamp(result["created"], tz=timezone.utc)
-    if created.astimezone(ZoneInfo("America/Chicago")).date() < REHEARSAL_START:
-        raise StripeReadError("Before December rehearsal start; preview only.")
+    if created.astimezone(ZoneInfo("America/Chicago")).date() < import_start():
+        raise StripeReadError("Before accounting import start; preview only.")
     if result["gross"] <= 0 or result["refunded"] != 0:
         raise StripeReadError("Zero or refunded charges require separate review.")
     refs = Q(payment_reference=result["charge_id"])
@@ -62,7 +67,7 @@ def eligible_direct_draft(payment):
     import re
     if not (payment.source_details.get("api_preview_only") and
             payment.source_details.get("source_format") == "stripe_api" and
-            payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date() >= REHEARSAL_START and
+            payment.created_utc.astimezone(ZoneInfo("America/Chicago")).date() >= import_start() and
             payment.currency == "usd" and payment.payment_status == "paid" and
             payment.captured and payment.gross > 0 and not payment.refunded and
             not payment.woo_order_number and not payment.source_details.get("site_url")):
