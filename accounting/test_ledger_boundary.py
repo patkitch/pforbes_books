@@ -26,7 +26,7 @@ class LedgerBoundaryTests(TestCase):
         self.assertEqual(ledger_start(),date(2027,1,1))
         self.assertEqual(post_entry(self.draft(ledger_start()).pk).status,"posted")
     def test_closed_period_blocked(self):
-        PeriodControl.objects.create(pk=1,closed_through=date(2027,1,31))
+        PeriodControl.objects.update_or_create(pk=1,defaults={"closed_through":date(2027,1,31)})
         with self.assertRaises(ValidationError):post_entry(self.draft(date(2027,1,15)).pk)
         self.assertEqual(post_entry(self.draft(date(2027,2,1)).pk).status,"posted")
     def test_other_subtotal_parent_blocked(self):
