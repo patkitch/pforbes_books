@@ -24,8 +24,6 @@ def post_entry(entry_id, *, actor=None):
     entry = JournalEntry.objects.select_for_update().get(pk=entry_id)
     if entry.status != "draft":
         raise ValidationError("Only draft entries can be posted.")
-    if entry.date < LEDGER_START:
-        raise ValidationError("This ledger begins January 1, 2026.")
     ensure_open_period(entry.date,lock=True)
     lines = list(entry.lines.select_related("account").order_by("pk"))
     if len(lines) < 2:
@@ -37,8 +35,8 @@ def post_entry(entry_id, *, actor=None):
         if not line.account.is_active:
             raise ValidationError(f"Account {line.account.number} is inactive.")
         # 4010 is a reporting parent, not a revenue posting category.
-        if line.account.number == "4010" and line.account.name == "Sales Income" and line.account.children.exists():
-            raise ValidationError("Post sales to a 4011-4015 subaccount, not the 4010 Sales Income parent.")
+        if line.account.children.exists():
+            raise ValidationError(f"Account {line.account.number} is a subtotal parent; choose a posting subaccount.")
         debit += line.debit
         credit += line.credit
     if debit <= 0 or debit != credit:
