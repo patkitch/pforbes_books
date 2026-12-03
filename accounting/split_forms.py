@@ -10,12 +10,12 @@ from django import forms
 
 from .models import Account
 from accounting_contacts.models import Customer, Vendor
-from .period_controls import period_is_locked, LEDGER_START
+from .period_controls import period_is_locked, ledger_start, ledger_start_message
 
 
 class SplitTransactionForm(forms.Form):
     kind = forms.ChoiceField(choices=(("expense", "Expense / purchase"), ("income", "Income / receipt")))
-    date = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}), initial=LEDGER_START)
+    date = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}), initial=ledger_start)
     payee = forms.CharField(max_length=200, required=False, label="Payee / customer")
     description = forms.CharField(max_length=255)
     payment_account = forms.ModelChoiceField(queryset=Account.objects.none(), label="Bank / credit card account")
@@ -54,7 +54,9 @@ class SplitTransactionForm(forms.Form):
 
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get("date") and period_is_locked(cleaned["date"]):
+        if cleaned.get("date") and cleaned["date"] < ledger_start():
+            self.add_error("date", ledger_start_message())
+        elif cleaned.get("date") and period_is_locked(cleaned["date"]):
             self.add_error("date", "This accounting period is locked.")
         kind = cleaned.get("kind")
         if cleaned.get("vendor") and cleaned.get("customer"):
@@ -65,8 +67,6 @@ class SplitTransactionForm(forms.Form):
             self.add_error("customer", "Choose a customer for sales.")
         if kind not in ("expense", "income"):
             return cleaned
-        if cleaned.get("date") and cleaned["date"] < LEDGER_START:
-            self.add_error("date", "This ledger begins January 1, 2026.")
         acceptable = (
             {"expense", "cogs", "other_expense"} if kind == "expense"
             else {"income", "other_income"}
