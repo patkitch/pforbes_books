@@ -14,7 +14,7 @@ class PlaidPostingGuardTests(TestCase):
         self.user=get_user_model().objects.create_user(username="guard",is_staff=True)
         self.ledger=Account.objects.create(number="1002",name="Checking",account_type="asset")
         item=PlaidProductionItem.objects.create(item_id="guard",encrypted_token="test",created_by=self.user)
-        self.account=PlaidProductionAccount.objects.create(item=item,external_id="a",name="Checking",kind="depository",currency="USD",ledger_account_id=self.ledger.pk)
+        self.account=PlaidProductionAccount.objects.create(item=item,external_id="a",name="Checking",kind="depository",currency="USD",ledger_account_id=self.ledger.pk,start_date=date(2026,11,1))
         self.source=PlaidProductionTransaction.objects.create(account=self.account,external_id="t",date=date(2026,11,25),description="Shop",amount=Decimal("-15"),currency="USD")
         batch=ImportBatch.objects.create(account_id=self.ledger.pk,filename="Plaid Production")
         self.row=ImportRow.objects.create(batch=batch,account_id=self.ledger.pk,transaction_date=self.source.date,description="Shop",amount=self.source.amount,fingerprint="guard",source_details={"source_format":"plaid_production","external_id":"t"})
