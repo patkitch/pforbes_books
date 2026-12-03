@@ -113,7 +113,8 @@ def sale_receipt(p,kind,pk):
         r=Receipt.objects.filter(pk=p.receipt_id,source="woocommerce",source_reference="order:"+str(p.source_order_id),amount=p.total).select_related("customer").first()
     else:
         r=Receipt.objects.filter(pk=p.review_data.get("receipt_id"),source="stripe_direct",source_reference=p.charge_id,amount=p.gross).select_related("customer").first()
-    if not r or not r.customer or not r.customer.is_active:
+    anonymous = kind=="stripe" and p.source_details.get("api_preview_only") and p.review_data.get("sales_channel")=="in_person" and not p.customer_email and not p.review_data.get("customer_email") and not p.review_data.get("customer")
+    if not r or (not r.customer and not anonymous) or (r.customer and not r.customer.is_active):
         fail("Create the internal sales receipt with a verified active customer first.")
     return r
 
@@ -167,7 +168,14 @@ def sale_plan(kind,pk,cfg,locked=False):
         label="WooCommerce order #"+str(o.source_order_id)
     else:
         p=lock(StripePaymentImport.objects,locked).get(pk=pk)
-        if classify(p)[0]!="Possible direct sale — review required" or p.review_data.get("state")!="reviewed" or p.currency.upper()!="USD":
+        from .stripe_api_staging import approved_direct_sale, verify_current_payment
+        api = bool(p.source_details.get("api_preview_only"))
+        if api:
+            if not approved_direct_sale(p): fail("API sale posting is locked or receipt approval is missing.")
+            from .stripe_api_client import StripeReadError
+            try: verify_current_payment(p)
+            except StripeReadError as exc: fail(str(exc))
+        elif classify(p)[0]!="Possible direct sale — review required" or p.review_data.get("state")!="reviewed" or p.currency.upper()!="USD":
             fail("Direct payment is not an eligible reviewed business sale.")
         if not p.review_data.get("receipt_id"):
             from .stripe_receipts import create_receipt
@@ -177,6 +185,14 @@ def sale_plan(kind,pk,cfg,locked=False):
             p.save(update_fields=["review_data"])
         r=sale_receipt(p,kind,pk)
         data=p.review_data
+        if api:
+            from .stripe_review import SaleForm
+            form=SaleForm({**data,"confirm":True},payment=p)
+            if not form.is_valid(): fail("Approved receipt allocation no longer valid.")
+            if r.date.isoformat()!=data.get("sale_date") or r.date!=p.created_utc.astimezone(ZoneInfo("America/Chicago")).date(): fail("Receipt date differs from source.")
+            items=list(r.items.all())
+            if len(items)!=1 or items[0].quantity!=int(data["quantity"]) or items[0].unit_price!=money(data["unit_price"]) or items[0].artwork_title!=data["artwork"] or items[0].item_type!=data["item_type"] or items[0].size!=data.get("size",""): fail("Receipt items differ from approved sale.")
+            if money(r.woo_snapshot.get("total_tax"))!=money(data["tax"]) or money(r.woo_snapshot.get("shipping_total"))!=money(data["shipping"]): fail("Receipt allocation differs from approved sale.")
         gross,ship,tax=p.gross,money(data.get("shipping")),money(data.get("tax"))
         if money(data.get("unit_price"))*int(data.get("quantity",0))+ship+tax!=gross:
             fail("Direct sale allocation mismatch.")
