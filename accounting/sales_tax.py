@@ -12,7 +12,7 @@ from django.db.models import Count, Sum, Q
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from .models import Account, JournalEntry, JournalLine, SalesTaxPayment, SalesTaxRecord
-from .period_controls import LEDGER_START, ensure_open_period
+from .period_controls import ledger_start, ensure_open_period
 from .services import post_entry
 
 
@@ -54,14 +54,18 @@ class TaxPaymentForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if data.get("paid_on") and data["paid_on"] < LEDGER_START:
-            self.add_error("paid_on", "The test ledger begins January 1, 2026.")
+        if data.get("paid_on") and data["paid_on"] < ledger_start():
+            self.add_error("paid_on", "Payment predates the accounting start date.")
         return data
 
 
 @transaction.atomic
 def record_tax_payment(data, *, actor=None):
     """Positive payments post to ledger; zero payments save history only."""
+    from django.conf import settings
+    if getattr(settings,"ACCOUNTING_HOSTED_READ_ONLY",False):
+        raise ValidationError("Tax payment recording is disabled during hosted rehearsal.")
+    ensure_open_period(data["paid_on"],lock=True)
     authority = Account.objects.select_for_update().get(pk=data["authority"].pk)
     bank = Account.objects.select_for_update().get(pk=data["bank_account"].pk)
     if not authority.is_active or authority.number not in TAX_AUTHORITIES or authority.account_type != "liability":
@@ -71,7 +75,7 @@ def record_tax_payment(data, *, actor=None):
     amount = data["amount"]
     if amount < ZERO:
         raise ValidationError("Payment cannot be negative.")
-    if data["paid_on"] < LEDGER_START:
+    if data["paid_on"] < ledger_start():
         raise ValidationError("Payment date is before the start of the test ledger.")
     if SalesTaxPayment.objects.filter(authority=authority,year=data["year"],quarter=int(data["quarter"]),amount=amount,paid_on=data["paid_on"],bank_account=bank).exists():
         raise ValidationError("Identical tax payment already recorded. Review existing payments instead.")
@@ -185,6 +189,9 @@ def tax_dashboard(request):
             return redirect(f"{request.path}?year={form.cleaned_data['year']}&quarter={form.cleaned_data['quarter']}")
     from .tax_allocations import quarter_review
     filing=quarter_review(*quarter_dates(year,quarter))
+    from .tax_liability import liability_review
+    for r in reports:
+        r["liability"]=liability_review(r["account"],*quarter_dates(year,quarter),filing)
     return render(request, "accounting/sales_tax.html", {
         "filing":filing,
         "form": form, "reports": reports, "year": year, "quarter": quarter,
