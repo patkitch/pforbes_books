@@ -167,7 +167,7 @@ def review(request, pk):
             except ValidationError as exc:
                 receipt_error = "; ".join(exc.messages)
             else:
-                record_review(payment,request.user,{**current,"receipt_id":receipt.pk},"receipt")
+                record_review(payment,request.user,{**current,"receipt_id":receipt.pk,"customer":receipt.customer_id},"receipt")
                 messages.success(request,"Internal receipt created successfully. Nothing posted.")
                 return redirect("accounting:stripe_review",pk=pk)
         elif action=="restore" and current.get("state")=="excluded" and request.POST.get("confirm")=="yes":
