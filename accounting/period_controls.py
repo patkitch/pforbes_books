@@ -14,6 +14,15 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 LEDGER_START = date(2026, 1, 1)
 
 
+def ledger_start():
+    """Explicit conversion boundary; working/report year does not change it."""
+    value=getattr(settings,"ACCOUNTING_LEDGER_START",LEDGER_START)
+    try:
+        return value if isinstance(value,date) else date.fromisoformat(value)
+    except (ValueError,TypeError) as exc:
+        raise ImproperlyConfigured("ACCOUNTING_LEDGER_START must be an ISO date.") from exc
+
+
 def configured_cutoff():
     configured = getattr(settings, "ACCOUNTING_LOCK_THROUGH_DATE", None)
     if not configured: return None
@@ -28,16 +37,20 @@ def locked_through(*,lock=False):
     if apps.is_installed("accounting_profile"):
         from accounting_profile.models import PeriodControl
         qs=PeriodControl.objects
-        if lock: qs=qs.select_for_update()
-        obj=qs.filter(pk=1).first()
+        if lock:
+            obj,_=qs.select_for_update().get_or_create(pk=1)
+        else:
+            obj=qs.filter(pk=1).first()
         saved=obj.closed_through if obj else None
     return max((d for d in (configured_cutoff(),saved) if d),default=None)
 
 def period_is_locked(transaction_date):
     cutoff=locked_through()
-    return cutoff is not None and transaction_date<=cutoff
+    return transaction_date<ledger_start() or (cutoff is not None and transaction_date<=cutoff)
 
 def ensure_open_period(transaction_date,*,lock=False):
+    if transaction_date<ledger_start():
+        raise ValidationError(f"Ledger begins {ledger_start().isoformat()}; earlier activity is reference only.")
     cutoff=locked_through(lock=lock)
     if cutoff is not None and transaction_date<=cutoff:
         raise ValidationError(f"Accounting period through {cutoff.isoformat()} is locked.")
