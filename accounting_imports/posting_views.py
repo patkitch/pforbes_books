@@ -55,6 +55,11 @@ def candidates():
     for model in (WooPayoutMatch,StripePayoutMatch,StripeGroupMatch): ids.update(model.objects.filter(undone_at__isnull=True).values_list("bank_row_id",flat=True))
     for r in ImportRow.objects.filter(pk__in=ids,status=ImportRow.PENDING):
         if not row_posted(r.pk) and not r.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists(): items.append(("payout:"+str(r.pk),r.transaction_date,r.description,r.amount))
+    from django.conf import settings
+    from .models import StripeAPIRehearsalMatch
+    if getattr(settings,"STRIPE_API_SETTLEMENT_ENABLED",False):
+        for m in StripeAPIRehearsalMatch.objects.filter(undone_at__isnull=True,bank_row__status=ImportRow.PENDING).select_related("bank_row"):
+            if not row_posted(m.bank_row_id): items.append(("api_payout:"+str(m.pk),m.bank_row.transaction_date,"Stripe API payout "+m.payout_id,m.bank_row.amount))
     return sorted(items,key=lambda x:(x[1],x[0]))
 
 def serialize(plan):
@@ -93,7 +98,7 @@ def center(request):
                 # Preview dependent entries in a rolled-back savepoint. Nothing persists.
                 snapshots=[]
                 with transaction.atomic():
-                    for key in sorted(keys,key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3}[k.split(":")[0]]):
+                    for key in sorted(keys,key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3,"api_payout":3}[k.split(":")[0]]):
                         plan=build(key,cfg,True)
                         plans.append(plan)
                         snapshots.append(serialize(plan))
@@ -106,7 +111,7 @@ def center(request):
                 data=signing.loads(request.POST.get("token",""),salt="import-posting-v1",max_age=1800)
                 if data["user"]!=request.user.pk: raise ValidationError("Preview belongs to another user.")
                 with transaction.atomic():
-                    for key,expected in zip(sorted(data["keys"],key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3}[k.split(":")[0]]),data["plans"]):
+                    for key,expected in zip(sorted(data["keys"],key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3,"api_payout":3}[k.split(":")[0]]),data["plans"]):
                         plan=build(key,data["cfg"],True)
                         if serialize(plan)!=expected: raise ValidationError("Source or mapping changed. Preview again.")
                         result.append(write(plan,request.user))
