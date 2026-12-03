@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from accounting_profile.models import PeriodControl,PeriodControlEvent
 from accounting_imports.models import ImportRow
-from .period_controls import LEDGER_START,configured_cutoff,locked_through
+from .period_controls import ledger_start,configured_cutoff,locked_through
 from .models import JournalEntry
 
 class CloseForm(forms.Form):
@@ -16,7 +16,7 @@ class CloseForm(forms.Form):
     confirm=forms.BooleanField(label="I reviewed the financial reports and understand this changes the posting lock.")
     def clean_cutoff(self):
         d=self.cleaned_data["cutoff"]
-        if d and not LEDGER_START<=d<=timezone.localdate():
+        if d and not ledger_start()<=d<=timezone.localdate():
             raise forms.ValidationError("Choose a date within the ledger and no later than today.")
         return d
 
@@ -29,7 +29,7 @@ def periods(request):
     if request.method=="POST" and form.is_valid():
         target=form.cleaned_data["cutoff"]
         if target and (not control.closed_through or target>control.closed_through):
-            if JournalEntry.objects.filter(date__lte=target,status="draft").exclude(source="opening_balance").exists() or ImportRow.objects.filter(transaction_date__lte=target,status__in=("pending","reviewed")).exists():
+            if JournalEntry.objects.filter(date__range=(ledger_start(),target),status="draft").exclude(source="opening_balance").exists() or ImportRow.objects.filter(transaction_date__range=(ledger_start(),target),batch__undone_at__isnull=True,status__in=("pending","reviewed")).exists():
                 form.add_error("cutoff","Resolve outstanding drafts and imported transactions before closing this period.")
         if not form.errors:
             if target!=control.closed_through:
