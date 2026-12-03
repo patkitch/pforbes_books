@@ -381,6 +381,12 @@ def payout_plan(pk,cfg,locked=False):
 def adjustment_plan(pk,cfg,locked=False):
     a=lock(StripeAdjustment.objects,locked).get(pk=pk)
     if a.voided_at: fail("Adjustment is voided.")
+    from django.conf import settings
+    if getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False):
+        from .stripe_api_adjustments import verify_adjustment
+        verify_adjustment(a)
+    elif a.payment_id and a.payment.source_details.get("api_preview_only"):
+        fail("API adjustment posting is locked.")
     if a.amount-a.fee!=a.net or not a.net: fail("Adjustment does not balance.")
     if a.kind=="refund":
         from .stripe_adjustments import allocation
@@ -398,8 +404,9 @@ def adjustment_plan(pk,cfg,locked=False):
     if a.kind=="refund":
         p=a.payment
         if not p: fail("Original sale is missing.")
-        if p.woo_order_number:
-            o=WooOrderImport.objects.filter(source_order_id=p.woo_order_number).first()
+        from .stripe_adjustments import original_order
+        o=original_order(p)
+        if o:
             if not o: fail("Original WooCommerce order missing.")
             entry=existing("woo:"+str(o.pk))
             r=sale_receipt(o,"woo",o.pk)
