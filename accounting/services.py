@@ -36,6 +36,8 @@ def post_entry(entry_id, *, actor=None):
             raise ValidationError(f"Account {line.account.number} is inactive.")
         # 4010 is a reporting parent, not a revenue posting category.
         if line.account.children.exists():
+            if line.account.number == "4010" and line.account.name == "Sales Income":
+                raise ValidationError("Post sales to a 4011-4015 subaccount, not the 4010 Sales Income parent.")
             raise ValidationError(f"Account {line.account.number} is a subtotal parent; choose a posting subaccount.")
         debit += line.debit
         credit += line.credit
