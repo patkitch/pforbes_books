@@ -37,6 +37,8 @@
    for(const name of ["payment_card","payment_funding","payment_equity","payment_business"]){const field=document.getElementById("id_"+name);document.getElementById("wrap-"+name).hidden=!payment;field.disabled=!payment;}
    const funding=document.getElementById("id_payment_funding"), equity=document.getElementById("id_payment_equity");
    if(personalPayment){for(const name of ["payment_card","payment_funding"]){document.getElementById("id_"+name).disabled=true;document.getElementById("wrap-"+name).hidden=true;}equity.disabled=false;document.getElementById("wrap-payment_equity").hidden=false;}else if(payment){equity.disabled=funding.value!=="personal";document.getElementById("wrap-payment_equity").hidden=equity.disabled;if(equity.disabled)equity.value="";}
+   const drawVisible=(classification.value==="split"||classification.value==="card_payment")&&{% if account.account_type == "asset" %}true{% else %}false{% endif %};
+   document.getElementById("wrap-personal_draw_account").hidden=!drawVisible;document.getElementById("id_personal_draw_account").disabled=!drawVisible;
    const paymentTotals=document.getElementById("payment-totals");paymentTotals.hidden=!payment;
    for(const name of ["vendor","new_vendor","category","attachment","remember"]){const field=document.getElementById("id_"+name);document.getElementById("wrap-"+name).hidden=payment||gallery;field.disabled=payment||gallery;}
    document.getElementById("purchase-documents").hidden=payment||gallery;
