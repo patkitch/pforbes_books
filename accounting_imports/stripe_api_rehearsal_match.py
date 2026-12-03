@@ -1,5 +1,6 @@
 """Reversible rehearsal evidence only. Disabled until cross-workflow guards are verified."""
 from datetime import datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -28,7 +29,7 @@ def payout_snapshot(payout):
 
 def bank_snapshot(row):
     return {"id":row.pk,"account_id":row.account_id,"date":row.transaction_date.isoformat(),
-            "amount":str(row.amount),"description":row.description,"fingerprint":row.fingerprint,
+            "amount":format(Decimal(row.amount),".2f"),"description":row.description,"fingerprint":row.fingerprint,
             "source_format":row.source_details.get("source_format","")}
 
 
