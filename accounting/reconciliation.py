@@ -11,7 +11,7 @@ from accounting_profile.models import StatementReview
 from accounting_imports.models import ImportRow,ImportBatch
 from .import_preview import eligible_import_accounts
 from .reporting import account_balances
-from .period_controls import LEDGER_START
+from .period_controls import ledger_start
 
 SALT="statement-review-v1"
 ZERO=Decimal("0")
@@ -37,7 +37,7 @@ class StatementForm(forms.Form):
     evidence=forms.CharField(max_length=500,label="Statement reference / evidence")
     def clean(self):
         d=super().clean()
-        if d.get("start") and d.get("end") and (d["start"]<LEDGER_START or d["start"]>d["end"]):
+        if d.get("start") and d.get("end") and (d["start"]<ledger_start() or d["start"]>d["end"]):
             raise forms.ValidationError("Choose a valid statement period.")
         return d
 
