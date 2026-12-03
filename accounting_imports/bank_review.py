@@ -47,6 +47,7 @@ class BankReviewForm(forms.Form):
     payment_funding = forms.ChoiceField(required=False, choices=[("", "Choose funding source"),
         ("personal", "Personal funds — Owner Investment"), ("business", "Business bank funds")])
     payment_equity = forms.ModelChoiceField(queryset=Account.objects.none(), required=False, label="Owner Investment account")
+    personal_draw_account = forms.ModelChoiceField(queryset=Account.objects.none(), required=False, label="Owner Draw account for personal portion paid from business bank")
     payment_business = forms.DecimalField(required=False, min_value=Decimal("0.01"), max_digits=14, decimal_places=2,
         label="Business liability portion of payment")
 
@@ -78,6 +79,7 @@ class BankReviewForm(forms.Form):
         if not self.initial.get("gallery_received"):
             self.initial["gallery_received"] = row.transaction_date
         self.fields["payment_card"].queryset = eligible_import_accounts().filter(account_type="liability")
+        self.fields["personal_draw_account"].queryset = Account.objects.filter(is_active=True, account_type="equity",children__isnull=True,name__iregex=r"owner.*(draw|distribution|withdrawal)|partner.*distribution")
         self.fields["payment_equity"].queryset = Account.objects.filter(is_active=True, account_type="equity", name__iregex=r"owner.*(investment|contribution)|capital contribution")
         self.fields["vendor"].queryset = Vendor.objects.filter(is_active=True)
         self.fields["category"].queryset = Account.objects.filter(is_active=True, account_type__in=(
@@ -98,6 +100,8 @@ class BankReviewForm(forms.Form):
         if kind not in ("card_payment","personal_card_payment"):
             for key in ("payment_card", "payment_funding", "payment_equity", "payment_business"):
                 data[key] = None
+        if kind not in ("split","card_payment"):
+            data["personal_draw_account"]=None
         if kind == "personal":
             for key in ("vendor", "new_vendor", "category", "remember"):
                 data[key] = None
@@ -172,8 +176,10 @@ class BankReviewForm(forms.Form):
             if funding == "business" and data.get("payment_equity"):
                 self.add_error("payment_equity", "Business bank funding does not use Owner Investment.")
             portion = data.get("payment_business")
-            if portion is None or portion != abs(self.row.amount):
-                self.add_error("payment_business", "Business bank payment must equal the full withdrawal; mixed funding needs separate allocation.")
+            if portion is None or portion > abs(self.row.amount):
+                self.add_error("payment_business", "Business portion must not exceed the withdrawal.")
+            if portion is not None and portion < abs(self.row.amount) and not data.get("personal_draw_account"):
+                self.add_error("personal_draw_account","Choose Owner Draw for the remaining bank withdrawal.")
             if vendor or name or category or attachment or data.get("remember"):
                 self.add_error("classification", "A card payment is not a new purchase or expense. Clear purchase fields.")
         elif kind == "vendor_credit":
@@ -240,6 +246,9 @@ def review(request, pk):
         if error:
             form.add_error(None, error)
             valid = False
+    if valid and allocations and any(x["kind"]=="personal" for x in allocations) and eligible_import_accounts().filter(pk=row.account_id,account_type="asset").exists() and not form.cleaned_data.get("personal_draw_account"):
+        form.add_error("personal_draw_account","Choose Owner Draw for the personal portion paid from the business bank.")
+        valid=False
     if valid:
         data = form.cleaned_data
         vendor = data.get("vendor")
@@ -278,6 +287,7 @@ def review(request, pk):
             "payment_card": data["payment_card"].pk if data.get("payment_card") else None,
             "payment_funding": data.get("payment_funding") or "",
             "payment_equity": data["payment_equity"].pk if data.get("payment_equity") else None,
+            "personal_draw_account": data["personal_draw_account"].pk if data.get("personal_draw_account") else None,
             "payment_business": format(data["payment_business"], ".2f") if data.get("payment_business") is not None else None,
             "payment_remainder": format(abs(row.amount) - data["payment_business"], ".2f") if data.get("payment_business") is not None else None,
             "splits": allocations,
