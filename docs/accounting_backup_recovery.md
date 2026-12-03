@@ -9,9 +9,11 @@
 
 ## Scheduling
 Run the following using the same dedicated hosted configuration and secret environment:
-`python manage.py backup_accounting_database --daily --settings=config.settings_accounting_hosted`
+`python manage.py backup_accounting_database --daily --retention --settings=config.settings_accounting_hosted`
 
-Configure a supported scheduled execution environment separately. Verify exit status, logs and the appearance of a new verified archive. A skipped run means a verified archive exists for the current local day. Do not assume the schedule exists just because this command is installed. Review backup history regularly. Retain existing backups; configure retention only after agreeing a policy.
+Configure a supported scheduled execution environment separately. Verify exit status, logs and the appearance of a new verified archive. Schedule for 02:00 America/Chicago each day using a separately configured scheduler that supports that time zone. A skipped run means a verified scheduled archive exists for the current Central day; manual archives do not count. Do not assume the schedule exists just because this command is installed. Review backup history and scheduler logs regularly.
+
+Retention keeps all verified scheduled copies from the current and previous six Central calendar days, the newest verified scheduled copy in each of the current and preceding three Monday-based calendar weeks, and the newest verified scheduled copy in each of the current and preceding eleven calendar months. Tiers overlap. Manual, legacy/unknown, unverified and future-dated archives are excluded from automatic deletion. The newest verified scheduled copy is always protected. Cleanup runs only after a newly created scheduled archive passes remote read-back. With ACCOUNTING_BACKUP_RETENTION_ENABLED absent or not exactly yes, the command logs proposed cleanup without deleting anything. Enable deletion only after reviewing preview logs and testing. A skipped daily backup does not trigger cleanup. Scheduler failures must be checked in scheduler logs; no automated alert or in-app scheduler status is implemented yet.
 
 ## Recovery rehearsal
 1. Download a verified archive, preserve the original, and compare SHA-256 with its verified marker using a trusted authenticated storage session.
