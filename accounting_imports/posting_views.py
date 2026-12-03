@@ -46,8 +46,9 @@ def candidates():
         if not row_posted(r.pk) and not r.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists() and r.review_data.get("classification") in ("expense","income","split","gallery","vendor_credit","owner_contribution","owner_draw","transfer","card_payment","personal_card_payment") and (r.review_data.get("classification")!="card_payment" or r.bank_payment_matches.filter(undone_at__isnull=True).exists()): items.append(("bank:"+str(r.pk),r.transaction_date,r.description,r.amount))
     for o in WooOrderImport.objects.filter(review_status__in=(WooOrderImport.RECEIPTED,WooOrderImport.PENDING)):
         if eligible_order(o) and not existing("woo:"+str(o.pk)): items.append(("woo:"+str(o.pk),o.order_date,"Woo #"+str(o.source_order_id)+" "+o.customer_name,o.total))
+    from .stripe_api_staging import approved_direct_sale
     for p in StripePaymentImport.objects.all():
-        if p.review_data.get("state")=="reviewed" and classify(p)[0]=="Possible direct sale — review required" and not existing("stripe:"+str(p.pk)): items.append(("stripe:"+str(p.pk),p.created_utc.date(),p.customer_name or p.charge_id,p.gross))
+        if ((p.review_data.get("state")=="reviewed" and classify(p)[0]=="Possible direct sale — review required") or approved_direct_sale(p)) and not existing("stripe:"+str(p.pk)): items.append(("stripe:"+str(p.pk),p.created_utc.date(),p.customer_name or p.charge_id,p.gross))
     for a in StripeAdjustment.objects.filter(voided_at__isnull=True):
         if not existing("adjustment:"+str(a.pk)): items.append(("adjustment:"+str(a.pk),a.day,a.get_kind_display()+" "+a.balance_id,a.net))
     ids=set()
