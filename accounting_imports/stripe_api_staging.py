@@ -97,3 +97,43 @@ def approved_direct_sale(payment):
         and eligible_direct_draft(payment)
         and payment.review_data.get("state")=="api_draft"
         and payment.review_data.get("receipt_id"))
+
+
+def associated_payments(order):
+    """Include exact charge/intent references even when order arrived after Stripe."""
+    refs=Q(woo_order_number=order.source_order_id)
+    if order.payment_reference:
+        refs |= Q(charge_id=order.payment_reference)|Q(source_details__payment_intent=order.payment_reference)
+    return StripePaymentImport.objects.filter(refs)
+
+
+def verified_woo_fee(order,payment):
+    """A Stripe payment supplies fee evidence, never another website sale."""
+    from .woo_payouts import eligible_order, processor_for
+    from .posting import existing
+    from accounting_contacts.models import Receipt
+    if not eligible_order(order) or processor_for(order)!="Stripe":
+        raise StripeReadError("WooCommerce order is not an eligible Stripe sale.")
+    if payment.source_details.get("source_format")!="stripe_api" or not payment.source_details.get("api_preview_only"):
+        raise StripeReadError("Expected API payment evidence.")
+    refs={payment.charge_id,payment.source_details.get("payment_intent") or ""}
+    refs.discard("")
+    if not order.payment_reference or order.payment_reference not in refs:
+        raise StripeReadError("Exact WooCommerce charge or payment intent reference required.")
+    if payment.woo_order_number and payment.woo_order_number!=order.source_order_id:
+        raise StripeReadError("Stripe order metadata conflicts with WooCommerce.")
+    if payment.gross!=order.total or payment.refunded or not payment.captured or payment.payment_status.casefold()!="paid" or payment.currency.lower()!="usd":
+        raise StripeReadError("Stripe payment and WooCommerce order disagree.")
+    if WooOrderImport.objects.filter(payment_reference__in=refs).exclude(pk=order.pk).exists() or associated_payments(order).exclude(pk=payment.pk).exists():
+        raise StripeReadError("Ambiguous WooCommerce payment association.")
+    if payment.review_data.get("state")=="excluded" or existing("stripe:"+str(payment.pk)) or Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).exists():
+        raise StripeReadError("Payment already excluded or used as a direct sale; resolve the conflict.")
+    from .stripe_sales_preview import preview_charge
+    try:
+        current=fields_for(preview_charge(payment.charge_id))
+    except (KeyError,TypeError,ValueError,OverflowError,OSError) as exc:
+        raise StripeReadError("Invalid current Stripe evidence.") from exc
+    # A late exact Woo order may populate the order number, but no other evidence may change.
+    if current.get("woo_order_number")!=order.source_order_id or any(getattr(payment,k)!=v for k,v in current.items() if k not in ("payout_id","woo_order_number")):
+        raise StripeReadError("Current Stripe evidence differs from the saved payment.")
+    return payment.fee
