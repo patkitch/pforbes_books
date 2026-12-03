@@ -48,6 +48,9 @@ def dashboard(request):
                 service.refresh_accounts()
                 result=service.sync()
             elif action=="map":service.map_account(int(request.POST["account"]),int(request.POST["ledger"]),date.fromisoformat(request.POST["start"]),request.POST["mask"])
+            elif action=="accept_selected":
+                accepted=review.accept_selected(request.POST.getlist("tokens"),request.user)
+                result={"message":f"{len(accepted)} transactions sent to To Review. Nothing posted."}
             elif action=="review":
                 review.decide(request.POST["token"],request.POST["decision"],request.POST.get("reason",""),request.user,int(request.POST["match"]) if request.POST.get("match") else None)
             else:raise PlaidError("Unknown action.")
@@ -65,13 +68,15 @@ def dashboard(request):
     scope=request.GET.get("scope","all")
     if scope=="current":query=query.filter(account__start_date__isnull=False,date__gte=F("account__start_date"))
     elif scope=="historical":query=query.filter(Q(account__start_date__isnull=True)|Q(date__lt=F("account__start_date")))
+    elif scope=="unreviewed":query=query.filter(decision__isnull=True,account__start_date__isnull=False,date__gte=F("account__start_date"),pending=False,removed=False)
     elif scope=="accepted":query=query.filter(decision__action__in=("accept","duplicate"))
     else:scope="all"
     page=Paginator(query.select_related("account").order_by("-date","-pk"),50).get_page(request.GET.get("page"))
     rows=[dict(source=t,**review.preview(t,request.user)) for t in page.object_list]
     if not enabled:
         for row in rows:row["token"]=""
-    return render(request,"accounting/plaid_production.html",dict(enabled=enabled,item=item,scope=scope,ledger=ledger,accounts=accounts,rows=rows,page=page,selected=selected,total=total,error=error,result=result))
+    ready_count=sum(bool(row["token"]) and row["state"]=="Ready for review" for row in rows)
+    return render(request,"accounting/plaid_production.html",dict(enabled=enabled,item=item,scope=scope,ready_count=ready_count,ledger=ledger,accounts=accounts,rows=rows,page=page,selected=selected,total=total,error=error,result=result))
 
 @never_cache
 @staff_member_required(login_url="/admin/login/")
