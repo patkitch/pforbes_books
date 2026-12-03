@@ -20,6 +20,13 @@ def create_receipt(payment, *, approve_api=False):
             raise ValidationError("API receipt approval is locked or the draft is ineligible.")
     elif classify(payment)[0] != "Possible direct sale — review required" or payment.review_data.get("state") != "reviewed":
         raise ValidationError("Only a reviewed direct business sale can create a receipt.")
+    if api and getattr(settings,"STRIPE_API_LIVE_APPROVAL_VERIFY",False):
+        from .stripe_api_staging import verify_current_payment
+        from .stripe_api_client import StripeReadError
+        try:
+            verify_current_payment(payment)
+        except StripeReadError as exc:
+            raise ValidationError(str(exc)) from exc
     data = payment.review_data
     existing = Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).first()
     if existing:
