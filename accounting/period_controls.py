@@ -23,6 +23,11 @@ def ledger_start():
         raise ImproperlyConfigured("ACCOUNTING_LEDGER_START must be an ISO date.") from exc
 
 
+def ledger_start_message():
+    day=ledger_start()
+    return f"This ledger begins {day.strftime('%B')} {day.day}, {day.year}. Earlier activity is reference only."
+
+
 def configured_cutoff():
     configured = getattr(settings, "ACCOUNTING_LOCK_THROUGH_DATE", None)
     if not configured: return None
@@ -50,7 +55,7 @@ def period_is_locked(transaction_date):
 
 def ensure_open_period(transaction_date,*,lock=False):
     if transaction_date<ledger_start():
-        raise ValidationError(f"Ledger begins {ledger_start().isoformat()}; earlier activity is reference only.")
+        raise ValidationError(ledger_start_message())
     cutoff=locked_through(lock=lock)
     if cutoff is not None and transaction_date<=cutoff:
         raise ValidationError(f"Accounting period through {cutoff.isoformat()} is locked.")
