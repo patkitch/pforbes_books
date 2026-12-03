@@ -49,7 +49,8 @@ def settlement_plan(pk,cfg,locked=False):
     if row.transaction_date<REHEARSAL_START or payout["arrival"]<REHEARSAL_START:
         fail("Historical payouts are preview only.")
     ensure_open_period(row.transaction_date,lock=locked)
-    if payout["has_other"] or row.amount!=payout["amount"]:
+    adjustments_enabled=getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)
+    if (payout["has_other"] and not adjustments_enabled) or row.amount!=payout["amount"]:
         fail("Other adjustments require separate accounting.")
     from .stripe_api_reserve import validate_reserve
     reserve_change=validate_reserve(payout,match,row,locked=locked)
@@ -57,6 +58,18 @@ def settlement_plan(pk,cfg,locked=False):
     seen=set()
     total=ZERO
     for item in payout["items"]:
+        if item["category"]=="adjustment":
+            from .models import StripeAdjustment
+            from .stripe_api_adjustments import verify_adjustment
+            a=StripeAdjustment.objects.filter(balance_id=item["id"],payout_id=match.payout_id,voided_at__isnull=True).first()
+            if not a or (a.amount,a.fee,a.net)!=(item["gross"],item["fee"],item["net"]): fail("Review each payout adjustment first.")
+            verify_adjustment(a)
+            entry=existing("adjustment:"+str(a.pk))
+            if not entry or entry.status!="posted" or entry.reversed_by_entry_id or entry.date>row.transaction_date or entry.pk in seen: fail("Post each verified adjustment first.")
+            if sum((l.debit-l.credit for l in entry.lines.filter(account=clear)),ZERO)!=item["net"]: fail("Adjustment clearing amount differs.")
+            seen.add(entry.pk)
+            total+=item["net"]
+            continue
         if not item["charge"]: continue
         payments=StripePaymentImport.objects.select_for_update() if locked else StripePaymentImport.objects
         payment=payments.filter(charge_id=item["source"]).first()
