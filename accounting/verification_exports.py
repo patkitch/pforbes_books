@@ -47,6 +47,17 @@ def statement_export(request,pk,fmt):
     review=get_object_or_404(StatementReview,pk=pk)
     a=Account.objects.filter(pk=review.account_id).first()
     s=review.snapshot
+    if s.get("kind")=="ledger_reconciliation_v1":
+        from .ledger_reconciliation import lines_at
+        reopened=StatementReview.objects.filter(snapshot__kind="ledger_reconciliation_reopen_v1",snapshot__review=review.pk).first()
+        current=bool(a and lines_at(a,review.end)==s["ledger_lines"])
+        rows=[("P. Forbes Art",None),("Monthly Ledger Reconciliation",None),(str(a) if a else "Unavailable account",None),(f"{review.start} through {review.end}",None),("REOPENED" if reopened else "Unchanged" if current else "CHANGED — REVIEW AGAIN",None),(f"Verified by {review.actor} on {review.created_at}",None),(review.evidence,None)]
+        if reopened: rows.append((f"Reopened by {reopened.actor}: {reopened.evidence}",None))
+        for k in ("target","cleared_balance","ledger_balance","outstanding","difference"): rows.append((k.replace("_"," ").title(),Decimal(s[k])))
+        cleared=set(s["cleared_ids"])
+        for r in s["ledger_lines"]: rows.append((f"{r['day']} | #{r['journal']} | "+("Cleared" if r["id"] in cleared else "Outstanding")+" | "+r["description"],Decimal(r["amount"])))
+        return export(rows,f"ledger_reconciliation_{pk}",fmt)
+    if s.get("kind"): return HttpResponseBadRequest("This audit event is not a statement report.")
     current=bool(a and snapshot(a,review.start,review.end,Decimal(s["opening"]),Decimal(s["closing"]),s["expected_count"])==s)
     rows=[("P. Forbes Art",None),("Saved Statement Verification",None),(str(a) if a else f"Account #{review.account_id}",None),(f"{review.start} through {review.end}",None),("Unchanged since verification" if current else "CHANGED — REVIEW AGAIN",None),(f"Verified by {review.actor} on {review.created_at}",None),(review.evidence,None)]
     for k in ("opening","movement","closing","difference","count","expected_count","posted","excluded","pending","ledger_opening","ledger_closing"):rows.append((k.replace("_"," ").title(),Decimal(s[k])))
