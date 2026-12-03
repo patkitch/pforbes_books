@@ -19,21 +19,31 @@ KINDS={
     "vendor":("Transaction List by Vendor",("expense","cogs","other_expense"),"vendor"),
     "income":("Sales and Income by Category",("income","other_income"),"account"),
     "expense":("Expenses and COGS by Category",("expense","cogs","other_expense"),"account"),
+    "bank":("Bank and Credit Card Transactions",None,"account"),
     "ledger":("General Ledger Transaction Detail",None,"account"),
 }
 class ActivityForm(ProfitLossDates):
+    account=forms.ModelChoiceField(queryset=__import__("accounting.models",fromlist=["Account"]).Account.objects.none(),required=False)
     contact=forms.IntegerField(required=False,min_value=1,max_value=9223372036854775807,widget=forms.HiddenInput)
     def __init__(self,*args,kind,**kwargs):
         super().__init__(*args,**kwargs)
+        if kind=="bank":
+            from .import_preview import eligible_import_accounts
+            self.fields["account"].queryset=eligible_import_accounts()
+        else: self.fields.pop("account")
         if kind in ("customer","vendor"):
             model=Customer if kind=="customer" else Vendor
             self.fields["contact"]=forms.ModelChoiceField(queryset=model.objects.all(),required=False,label="Contact")
         else:
             self.fields.pop("contact")
 
-def activity(kind,start,end,contact=None):
+def activity(kind,start,end,contact=None,account=None):
     title,types,grouping=KINDS[kind]
     lines=JournalLine.objects.filter(entry__status="posted",entry__date__range=(start,end))
+    if kind=="bank":
+        from .import_preview import eligible_import_accounts
+        lines=lines.filter(account__in=eligible_import_accounts())
+        if account: lines=lines.filter(account=account)
     if types: lines=lines.filter(account__account_type__in=types)
     lines=list(lines.select_related("account","entry").order_by("entry__date","entry_id","pk"))
     ids={l.entry_id for l in lines}
@@ -56,7 +66,7 @@ def activity(kind,start,end,contact=None):
         else:
             key=person.pk if person else None;label=person.name if person else "Unassigned "+grouping
         g=groups.setdefault(key,dict(label=label,contact=person,rows=[],total=ZERO,debits=ZERO,credits=ZERO,purchases=set(),journals=set()))
-        if kind=="ledger": amount=l.debit-l.credit
+        if kind in ("ledger","bank"): amount=l.debit-l.credit
         elif kind in ("customer","income"):amount=l.credit-l.debit
         else:amount=l.debit-l.credit
         g["total"]+=amount;g["debits"]+=l.debit;g["credits"]+=l.credit;g["journals"].add(e.pk)
@@ -83,14 +93,14 @@ def activity_view(request,kind):
             for x in g["rows"]:
                 e=x["entry"]
                 label=f"{e.date} | #{e.pk} | {e.description} | {x['account']}"
-                if kind=="ledger":
+                if kind in ("ledger","bank"):
                     if x["debit"]:rows.append((label+" — Debit",x["debit"]))
                     if x["credit"]:rows.append((label+" — Credit",x["credit"]))
                 else:rows.append((label,x["amount"]))
             if kind=="customer":rows.append((f"Purchases: {g['purchase_count']}",None))
             rows.append(("Total "+g["label"],g["total"]))
         rows.append(("Total net activity",report["total"]))
-        if kind=="ledger":rows.extend([("Total debits",report["debits"]),("Total credits",report["credits"])])
+        if kind in ("ledger","bank"):rows.extend([("Total debits",report["debits"]),("Total credits",report["credits"])])
         response=HttpResponse(make_pdf(rows) if fmt=="pdf" else make_xlsx(rows),content_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         response["Content-Disposition"]=f'attachment; filename="{kind}_{report["start"]}_{report["end"]}.{fmt}"'
         response["Cache-Control"]="no-store"
@@ -99,5 +109,6 @@ def activity_view(request,kind):
     params={}
     if report:
         params={"start":report["start"],"end":report["end"]}
+        if form.cleaned_data.get("account"):params["account"]=form.cleaned_data["account"].pk
         if form.cleaned_data.get("contact"):params["contact"]=form.cleaned_data["contact"].pk
     return render(request,"accounting/activity_report.html",dict(form=form,report=report,title=KINDS[kind][0],kind=kind,query=urlencode(params)))
