@@ -62,3 +62,20 @@ def decide(token,action,reason,actor,match_id=None):
         pass
     else:raise PlaidError("Decision not allowed for this transaction.")
     return PlaidProductionDecision.objects.create(source=t,import_row=row,action=action,snapshot={"source":source_snapshot(t),"review":snapshot},reason=reason,actor=actor)
+
+
+@transaction.atomic
+def accept_selected(tokens, actor):
+    """All-or-nothing acceptance; every source must still be individually eligible."""
+    if not 1 <= len(tokens) <= 50 or len(set(tokens)) != len(tokens):
+        raise PlaidError("Select 1 to 50 distinct eligible transactions.")
+    if any(not isinstance(t,str) or len(t)>16000 for t in tokens):
+        raise PlaidError("Invalid review selection.")
+    api.credentials()
+    if not actor.is_active or not actor.is_staff:
+        raise PlaidError("Staff approval required.")
+    PlaidProductionItem.objects.select_for_update().get(pk=1)
+    decisions=[]
+    for token in tokens:
+        decisions.append(decide(token,"accept","Verified bank source for batch review",actor))
+    return decisions
