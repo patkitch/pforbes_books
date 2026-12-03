@@ -24,7 +24,7 @@
  function cents(v){return /^\d+(\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):0}
  function money(v){return (v<0?"−":"")+"$"+(Math.abs(v)/100).toFixed(2)}
  function updateSplit(){
-   const payment=classification.value==="card_payment", gallery=classification.value==="gallery";
+   const personalPayment=classification.value==="personal_card_payment", payment=classification.value==="card_payment"||personalPayment, gallery=classification.value==="gallery";
    document.getElementById("wrap-transfer_row").hidden=classification.value!=="transfer";document.getElementById("id_transfer_row").disabled=classification.value!=="transfer";
    for(const name of ["gallery_name","gallery_period","gallery_received","gallery_gross","gallery_rate","gallery_income","gallery_commission_account"]){
      const field=document.getElementById("id_"+name);document.getElementById("wrap-"+name).hidden=!gallery;field.disabled=!gallery;
@@ -36,7 +36,7 @@
 
    for(const name of ["payment_card","payment_funding","payment_equity","payment_business"]){const field=document.getElementById("id_"+name);document.getElementById("wrap-"+name).hidden=!payment;field.disabled=!payment;}
    const funding=document.getElementById("id_payment_funding"), equity=document.getElementById("id_payment_equity");
-   if(payment){equity.disabled=funding.value!=="personal";document.getElementById("wrap-payment_equity").hidden=equity.disabled;if(equity.disabled)equity.value="";}
+   if(personalPayment){for(const name of ["payment_card","payment_funding"]){document.getElementById("id_"+name).disabled=true;document.getElementById("wrap-"+name).hidden=true;}equity.disabled=false;document.getElementById("wrap-payment_equity").hidden=false;}else if(payment){equity.disabled=funding.value!=="personal";document.getElementById("wrap-payment_equity").hidden=equity.disabled;if(equity.disabled)equity.value="";}
    const paymentTotals=document.getElementById("payment-totals");paymentTotals.hidden=!payment;
    for(const name of ["vendor","new_vendor","category","attachment","remember"]){const field=document.getElementById("id_"+name);document.getElementById("wrap-"+name).hidden=payment||gallery;field.disabled=payment||gallery;}
    document.getElementById("purchase-documents").hidden=payment||gallery;
