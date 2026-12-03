@@ -239,7 +239,9 @@ def bank_plan(pk,cfg,locked=False):
                     plan.line(account(s.get("category"),EXPENSE),value)
                     business+=value
             if not business: fail("No business expense.")
-            plan.line(a,-business)
+            plan.line(a,-(business if a.account_type=="liability" else n))
+            if a.account_type=="asset" and business<n:
+                fail("Mixed purchase from a business bank requires an explicit owner draw allocation; do not omit cash movements.")
         plan.receipts=list(Receipt.objects.filter(source="bank_document",source_reference__startswith=str(pk)+":"))
         if d.get("receipt"):
             r=Receipt.objects.filter(pk=d["receipt"]).first()
@@ -271,10 +273,19 @@ def bank_plan(pk,cfg,locked=False):
         plan.rows.append(card)
         plan.line(target,portion)
         if d.get("payment_funding")=="personal":
-            plan.line(account(d.get("payment_equity"),("equity",)),-portion)
+            fail("A personal-funded card payment cannot consume a business bank withdrawal. Use the card-side Owner Investment workflow.")
         elif d.get("payment_funding")=="business":
+            if portion!=n: fail("Mixed card payment from a business bank requires a separate owner draw allocation.")
             plan.line(a,-portion)
         else: fail("Funding source missing.")
+    elif kind=="personal_card_payment":
+        if a.account_type!="liability" or row.amount<=0 or not __import__("re").search(r"\b(?:payment|pymt|pmt)\b",row.description,__import__("re").I):
+            fail("Select an incoming credit card payment made from personal funds.")
+        portion=money(d.get("payment_business"))
+        if not ZERO<portion<=n: fail("Invalid business portion of card payment.")
+        equity=account(d.get("payment_equity"),("equity",))
+        plan.line(a,portion)
+        plan.line(equity,-portion)
     elif kind in ("owner_contribution","owner_draw"):
         if a.account_type!="asset" or (kind=="owner_contribution" and row.amount<=0) or (kind=="owner_draw" and row.amount>=0):
             fail("Owner transaction direction invalid.")
