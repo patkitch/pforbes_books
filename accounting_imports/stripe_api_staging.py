@@ -88,3 +88,12 @@ def verify_current_payment(payment):
     if not eligible_direct_draft(payment):
         raise StripeReadError("Payment is not an eligible direct sale.")
     return result
+
+
+def approved_direct_sale(payment):
+    """Separate posting eligibility from legacy CSV matching classification."""
+    from django.conf import settings
+    return bool(getattr(settings,"STRIPE_API_SALE_POSTING_ENABLED",False)
+        and eligible_direct_draft(payment)
+        and payment.review_data.get("state")=="api_draft"
+        and payment.review_data.get("receipt_id"))
