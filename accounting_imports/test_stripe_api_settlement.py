@@ -89,3 +89,35 @@ class APISettlementTests(TestCase):
         with override_settings(ACCOUNTING_HOSTED_READ_ONLY=True):
             with self.assertRaises(ValidationError):self.post()
         self.assertEqual(JournalEntry.objects.count(),2)
+
+
+    @override_settings(STRIPE_API_RESERVE_ENABLED=True)
+    def test_hold_and_later_release(self):
+        self.payout["items"].append(dict(id="txn_hold",source="hold",kind="payout_minimum_balance_hold",
+            category="hold",gross=Decimal("-10"),fee=Decimal("0"),net=Decimal("-10"),charge=False))
+        self.payout.update(amount=Decimal("39.43"),held_change=Decimal("10"))
+        self.row.amount=Decimal("39.43")
+        self.row.save(update_fields=["amount"])
+        self.match.snapshot={"payout":payout_snapshot(self.payout),"bank":bank_snapshot(self.row)}
+        self.match.save(update_fields=["snapshot"])
+        self.post()
+        self.assertEqual(sum((l.debit-l.credit for l in JournalLine.objects.filter(account=self.clear)),Decimal("0")),10)
+        release=dict(id="po_release",arrival=self.day,arrival_date=self.payout["arrival_date"],
+            amount=Decimal("10"),held_change=Decimal("-10"),has_other=False,items=[
+                dict(id="txn_release",source="release",kind="payout_minimum_balance_release",category="release",
+                    gross=Decimal("10"),fee=Decimal("0"),net=Decimal("10"),charge=False)])
+        row=ImportRow.objects.create(batch=self.row.batch,account_id=self.bank.pk,transaction_date=self.day,
+            description="STRIPE RELEASE",amount=Decimal("10"),fingerprint="release-test")
+        m=StripeAPIRehearsalMatch.objects.create(payout_id=release["id"],bank_row=row,
+            snapshot={"payout":payout_snapshot(release),"bank":bank_snapshot(row)},created_by=self.user)
+        with patch("accounting_imports.stripe_api_settlement.preview_payout",return_value=release):
+            entry=post_selected([f"api_payout:{m.pk}"],self.cfg,self.user)[0]
+        self.assertEqual(entry.lines.get(account=self.bank).debit,10)
+        self.assertEqual(sum((l.debit-l.credit for l in JournalLine.objects.filter(account=self.clear)),Decimal("0")),0)
+
+    @override_settings(STRIPE_API_RESERVE_ENABLED=True)
+    def test_unverified_opening_reserve_release_blocked(self):
+        from .stripe_api_reserve import validate_reserve
+        payout=dict(held_change=Decimal("-10"),items=[dict(category="release",gross="10",fee="0",net="10")])
+        with self.assertRaisesMessage(ValidationError,"exceeds verified retained funds"):
+            validate_reserve(payout,self.match,self.row)
