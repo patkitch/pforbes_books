@@ -11,7 +11,7 @@ from django.views.decorators.cache import never_cache
 from accounting_profile.models import StatementReview
 from .models import Account, JournalLine
 from .import_preview import eligible_import_accounts
-from .period_controls import LEDGER_START
+from .period_controls import ledger_start
 
 KIND="ledger_reconciliation_v1"
 SALT="ledger-reconciliation-v1"
@@ -32,7 +32,7 @@ def prior_review(account):
     return history(account).exclude(pk__in=[s["review"] for s in reopened]).order_by("-end","-pk").first()
 
 def calculation(account,start,end,target,selected,*,business_only=False):
-    if start<LEDGER_START or start>end: raise ValidationError("Invalid statement period.")
+    if start<ledger_start() or start>end: raise ValidationError("Invalid statement period.")
     if account.account_type=="liability" and not business_only:
         raise ValidationError("For mixed-use cards, enter the verified business-only statement balance.")
     prior=prior_review(account)
