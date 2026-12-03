@@ -156,9 +156,16 @@ def sale_plan(kind,pk,cfg,locked=False):
         shipping=account(cfg.get("shipping_income"),INCOME) if ship else None
         from .tax_review import verified_account
         authority=verified_account(o) if tax else None
-        charges=list(StripePaymentImport.objects.filter(Q(woo_order_number=o.source_order_id)|Q(charge_id=o.payment_reference))) if processor=="Stripe" else []
-        if any(classify(p)[0]!="WooCommerce linked — no new sale" or classify(p)[1].pk!=o.pk for p in charges) or len(charges)>1:
-            fail("Resolve original payment association first.")
+        from .stripe_api_staging import associated_payments, verified_woo_fee
+        from .stripe_api_client import StripeReadError
+        charges=list(associated_payments(o)) if processor=="Stripe" else []
+        if len(charges)>1: fail("Resolve original payment association first.")
+        for payment in charges:
+            if payment.source_details.get("api_preview_only"):
+                try: verified_woo_fee(o,payment)
+                except StripeReadError as exc: fail(str(exc))
+            elif classify(payment)[0]!="WooCommerce linked — no new sale" or classify(payment)[1].pk!=o.pk or existing("stripe:"+str(payment.pk)) or Receipt.objects.filter(source="stripe_direct",source_reference=payment.charge_id).exists():
+                fail("Resolve original payment association first.")
         match=o.payout_matches.filter(undone_at__isnull=True).first()
         member=o.stripe_group_memberships.filter(group__undone_at__isnull=True).first()
         candidates=[x for x in (charges[0].fee if charges else None,metadata_money(o,("_stripe_fee","Stripe Fee")) if processor=="Stripe" else None,match.fee if match else None,member.fee if member else None) if x is not None]
