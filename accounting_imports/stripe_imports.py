@@ -190,4 +190,5 @@ def inbox(request):
         bank_id=group_rows.get(p.payout_id) or direct_rows.get(p.pk) or (woo_rows.get(p.woo_order.pk) if p.woo_order else None)
         p.payout_posted=bool(bank_id and row_posted(bank_id))
         p.net=p.gross-p.fee
-    return render(request,"accounting_imports/stripe_inbox.html",{"form":form,"result":result,"payments":payments})
+    from .models import StripeRetrievedSource
+    return render(request,"accounting_imports/stripe_inbox.html",{"form":form,"result":result,"payments":payments,"saved_sales_count":StripeRetrievedSource.objects.filter(kind="sale").count(),"saved_payout_count":StripeRetrievedSource.objects.filter(kind="payout").count()})
