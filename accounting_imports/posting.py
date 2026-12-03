@@ -446,6 +446,9 @@ def build(key,cfg,locked=False):
         if kind in ("woo","stripe"): return sale_plan(kind,pk,cfg,locked)
         if kind=="bank": return bank_plan(pk,cfg,locked)
         if kind=="payout": return payout_plan(pk,cfg,locked)
+        if kind=="api_payout":
+            from .stripe_api_settlement import settlement_plan
+            return settlement_plan(pk,cfg,locked)
         if kind=="adjustment": return adjustment_plan(pk,cfg,locked)
     except (ValueError,TypeError,KeyError,ImportRow.DoesNotExist,WooOrderImport.DoesNotExist,StripePaymentImport.DoesNotExist,StripeAdjustment.DoesNotExist):
         fail("Invalid or unavailable source record.")
@@ -474,6 +477,6 @@ def write(plan,actor):
 def post_selected(keys,cfg,actor):
     # Sales precede adjustments and settlements. A failed selection rolls back the whole batch.
     entries=[]
-    for key in sorted(set(keys),key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3}.get(k.split(":")[0],9)):
+    for key in sorted(set(keys),key=lambda k:{"woo":0,"stripe":0,"bank":1,"adjustment":2,"payout":3,"api_payout":3}.get(k.split(":")[0],9)):
         entries.append(write(build(key,cfg,True),actor))
     return entries
