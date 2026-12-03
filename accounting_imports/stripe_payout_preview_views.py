@@ -17,7 +17,7 @@ from .stripe_payout_preview import preview_payout
 from .stripe_sales_preview import money
 from .models import StripePaymentImport, WooOrderImport, ImportRow, StripeAPIRehearsalMatch
 from .stripe_api_rehearsal_match import confirm_match, undo_match, payout_snapshot, bank_snapshot
-from .stripe_api_staging import REHEARSAL_START
+from .stripe_api_staging import import_start
 from .stripe_bank_candidates import bank_candidates
 from .stripe_retrieval_history import save_retrieval, saved_rows, latest_run
 
@@ -90,10 +90,10 @@ def payouts(request):
                     result["history"] = StripeAPIRehearsalMatch.objects.filter(payout_id=result["id"]).select_related("bank_row","created_by","undone_by").order_by("-created_at")
                     result["match_enabled"] = getattr(settings,"STRIPE_API_REHEARSAL_MATCH_ENABLED",False)
                     from .stripe_api_reserve import reserve_enabled
-                    if result["match_enabled"] and result["arrival"] >= REHEARSAL_START and (not result["has_other"] or getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)) and (not result["held_change"] or reserve_enabled()) and (any(i["charge"] for i in result["items"]) or (reserve_enabled() and result["held_change"]<0)):
+                    if result["match_enabled"] and result["arrival"] >= import_start() and (not result["has_other"] or getattr(settings,"STRIPE_API_ADJUSTMENTS_ENABLED",False)) and (not result["held_change"] or reserve_enabled()) and (any(i["charge"] for i in result["items"]) or (reserve_enabled() and result["held_change"]<0)):
                         for candidate in result["bank_candidates"]:
                             row = ImportRow.objects.filter(pk=candidate["id"]).first()
-                            if row and row.transaction_date >= REHEARSAL_START:
+                            if row and row.transaction_date >= import_start():
                                 candidate["token"] = signing.dumps({"actor":request.user.pk,"payout":payout_snapshot(result),"bank":bank_snapshot(row)},salt=SALT)
 
                     for item in result["items"]:
