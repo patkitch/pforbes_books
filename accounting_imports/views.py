@@ -185,7 +185,10 @@ def inbox(request):
         item.can_match_existing = tab=="review" and match_eligible(item)
         item.quick_initial,item.suggestion = (item.review_data,"") if item.review_data else suggest(item) if item.quick_expense else ({}, "")
         item.post_key = next((key for key in ("bank:"+str(item.pk), "payout:"+str(item.pk)) if key in ready_keys), "")
-        item.api_rehearsal_matched = item.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).exists()
+        api_match = item.stripe_api_rehearsal_matches.filter(undone_at__isnull=True).first()
+        item.api_rehearsal_matched = bool(api_match)
+        if api_match and "api_payout:"+str(api_match.pk) in ready_keys:
+            item.post_key = "api_payout:"+str(api_match.pk)
         item.stripe_group_id=groups.get(item.pk)
         item.stripe_payment_id = stripe_payouts.get(item.pk)
         item.payout_order_id = payouts.get(item.pk)
@@ -198,6 +201,8 @@ def inbox(request):
                 item.review_data.get("business_amount"), item.review_data.get("personal_amount"))
         if item.review_data.get("classification") == "card_payment":
             item.category_label = "Card payment — business ${}, {}".format(item.review_data.get("payment_business"), "Owner Investment" if item.review_data.get("payment_funding") == "personal" else "bank funded")
+        if item.review_data.get("classification") == "personal_card_payment":
+            item.category_label = "Card payment — Owner Investment ${}".format(item.review_data.get("payment_business"))
         if item.review_data.get("classification") == "gallery":
             item.vendor_label = item.review_data.get("gallery_name")
             item.category_label = "Gallery — gross ${}, commission ${}".format(item.review_data.get("gallery_gross"), item.review_data.get("gallery_commission"))
