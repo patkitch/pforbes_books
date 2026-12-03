@@ -42,7 +42,7 @@ def database_env():
         cursor.execute("SELECT current_database(), current_user")
         if tuple(cursor.fetchone())!=(DATABASE,DATABASE):
             raise BackupError("Database identity verification failed.")
-    env={k:v for k,v in os.environ.items() if not k.startswith("PG")}
+    env={k:v for k,v in os.environ.items() if k in ("PATH","HOME","LANG","LC_ALL","SYSTEMROOT","WINDIR","TMP","TEMP","TMPDIR","LD_LIBRARY_PATH")}
     env.update(PGHOST=str(db["HOST"]),PGPORT=str(db.get("PORT") or 5432),PGDATABASE=DATABASE,PGUSER=DATABASE,
         PGPASSWORD=str(db["PASSWORD"]),PGSSLMODE="require",PGCONNECT_TIMEOUT="10")
     return env
@@ -62,7 +62,26 @@ def digest(path):
 def valid_key(key):
     return isinstance(key,str) and KEY_PATTERN.fullmatch(key) is not None
 
-def create_backup(actor):
+def create_backup(actor, *, daily=False):
+    # Advisory lock is shared by all web workers and scheduled jobs.
+    database_env()
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_try_advisory_lock(%s)',[731920061])
+        acquired=cursor.fetchone()[0]
+    if not acquired: raise BackupError('Another backup is currently running.')
+    try:
+        if daily:
+            today=timezone.localdate()
+            for row in list_backups():
+                if row['verified'] and timezone.localtime(row['created']).date()==today:
+                    return None
+        return _create_backup(actor)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_unlock(%s)',[731920061])
+
+
+def _create_backup(actor):
     from datetime import timezone as utc
     client=storage()
     env=database_env()
