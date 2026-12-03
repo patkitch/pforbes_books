@@ -38,6 +38,8 @@ INSTALLED_APPS += ["accounting.apps.AccountingConfig","accounting_contacts.apps.
 ROOT_URLCONF="config.urls_accounting_hosted"
 # No financial posting on the first online rehearsal.
 ACCOUNTING_HOSTED_READ_ONLY=True
+# Conversion boundary independent of report year; keep rehearsal default until cutover.
+ACCOUNTING_LEDGER_START=os.environ.get("ACCOUNTING_LEDGER_START","2026-01-01")
 
 # Keep the existing Windows migration history untouched.
 MIGRATION_MODULES={"accounting":"accounting.hosted_migrations"}
