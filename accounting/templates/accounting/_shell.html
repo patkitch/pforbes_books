@@ -37,6 +37,7 @@
 <a class="navlink" data-nav="receipts" href="{% url 'accounting:receipts' %}">Receipts</a>
 
 <div class="section-label">ADMINISTRATION</div>
+{% if request.user.is_superuser %}<a class="navlink" href="{% url 'accounting:production_readiness' %}">Production Readiness</a>{% endif %}
 {% if request.user.is_superuser %}<a class="navlink" href="/database-admin/">Database Administration</a>{% endif %}
 <a class="navlink" data-nav="backups" href="{% url 'accounting:database_backups' %}">Database Backup &amp; Recovery</a>
 <a class="navlink" data-nav="business-profile" href="{% url 'accounting:business_profile' %}">Business Profile &amp; Settings</a>
