@@ -22,7 +22,7 @@ def report_rows(kind, report):
         )]
     else:
         rows += [("Balance Sheet", None), (f"As of {report['as_of'].isoformat()}", None)]
-    rows.append(("Posted transactions only — 2026-start local test ledger", None))
+    rows.append(("Cash basis — posted transactions only", None))
     rows.append(("", None))
     for group in report["groups"]:
         rows.append((group["title"], None))
