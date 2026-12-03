@@ -126,8 +126,8 @@ def review(request):
                     adjustment=StripeAdjustment(payment=p,created_by=request.user,**d)
                     if api_enabled:
                         from .stripe_api_adjustments import verify_adjustment
-                        from .stripe_api_staging import REHEARSAL_START
-                        if adjustment.day<REHEARSAL_START: raise forms.ValidationError("Historical adjustments are preview only.")
+                        from .stripe_api_staging import import_start
+                        if adjustment.day<import_start(): raise forms.ValidationError("Historical adjustments are preview only.")
                         verify_adjustment(adjustment)
                     adjustment.save()
             except IntegrityError:
