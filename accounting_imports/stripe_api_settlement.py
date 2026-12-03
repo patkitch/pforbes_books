@@ -49,8 +49,10 @@ def settlement_plan(pk,cfg,locked=False):
     if row.transaction_date<REHEARSAL_START or payout["arrival"]<REHEARSAL_START:
         fail("Historical payouts are preview only.")
     ensure_open_period(row.transaction_date,lock=locked)
-    if payout["has_other"] or payout["held_change"] or row.amount!=payout["amount"]:
-        fail("Non-offsetting reserves or adjustments require separate accounting.")
+    if payout["has_other"] or row.amount!=payout["amount"]:
+        fail("Other adjustments require separate accounting.")
+    from .stripe_api_reserve import validate_reserve
+    reserve_change=validate_reserve(payout,match,row,locked=locked)
     clear=clearing(cfg,"Stripe")
     seen=set()
     total=ZERO
@@ -94,7 +96,7 @@ def settlement_plan(pk,cfg,locked=False):
             fail("Payment already belongs to a legacy payout match.")
         if orders and (orders[0].payout_matches.filter(undone_at__isnull=True).exists() or orders[0].stripe_group_memberships.filter(group__undone_at__isnull=True).exists()):
             fail("Website order already belongs to a legacy payout match.")
-    if not seen or total!=row.amount: fail("Constituent sales do not balance to bank deposit.")
+    if (not seen and not reserve_change<ZERO) or total-reserve_change!=row.amount: fail("Constituent sales and retained funds do not balance to bank deposit.")
     plan=Plan("bank:"+str(row.pk),row.transaction_date,"Stripe API payout "+match.payout_id,rows=[row],memo="Confirmed Stripe payout membership "+match.payout_id)
     plan.line(account(row.account_id,("asset",)),row.amount)
     plan.line(clear,-row.amount)
