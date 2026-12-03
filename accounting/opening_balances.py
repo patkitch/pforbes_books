@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 from django import forms
+from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -10,7 +11,7 @@ from django.shortcuts import render,redirect
 from django.views.decorators.cache import never_cache
 from .models import Account,JournalEntry,JournalLine,AuditEvent
 from .services import post_entry
-from .period_controls import LEDGER_START,ensure_open_period
+from .period_controls import ledger_start,ensure_open_period
 
 SALT="opening-balances-v1"
 START=date(2027,1,1)
@@ -49,9 +50,15 @@ def eligibility():
 @transaction.atomic
 def establish(data,actor):
     # Serialize competing conversion requests using the account rows and unique source key.
-    active={a.pk:a for a in accounts().select_for_update()}
+    if getattr(settings,"ACCOUNTING_HOSTED_READ_ONLY",False):
+        raise ValidationError("Opening balance approval is disabled during hosted rehearsal.")
     ensure_open_period(START,lock=True)
+    active={a.pk:a for a in accounts().select_for_update()}
     eligibility()
+    if data.get("accounts") != [[a.pk,a.number,a.name,a.account_type,a.normal_side] for a in active.values()]:
+        raise ValidationError("Opening account definitions changed. Preview again.")
+    if data.get("start")!=START.isoformat() or data.get("ledger_start")!=ledger_start().isoformat():
+        raise ValidationError("Accounting conversion date changed. Preview again.")
     lines=data["lines"]
     if any(pk not in active for pk,d,c in lines) or len({pk for pk,d,c in lines})!=len(lines):
         raise ValidationError("Account list changed. Preview again.")
@@ -79,7 +86,7 @@ def opening(request):
             if request.POST.get("action")=="preview" and form.is_valid():
                 d=form.cleaned_data
                 preview=[(Account.objects.get(pk=pk),debit,credit) for pk,debit,credit in d["lines"]]
-                token=signing.dumps({"user":request.user.pk,"lines":d["lines"],"evidence":d["evidence"]},salt=SALT)
+                token=signing.dumps({"user":request.user.pk,"lines":d["lines"],"evidence":d["evidence"],"accounts":[[a.pk,a.number,a.name,a.account_type,a.normal_side] for a in form.accounts],"start":START.isoformat(),"ledger_start":ledger_start().isoformat()},salt=SALT)
             elif request.POST.get("action")=="post":
                 if request.POST.get("confirm")!="yes": raise ValidationError("Explicit confirmation required.")
                 data=signing.loads(request.POST.get("token",""),salt=SALT,max_age=900)
