@@ -78,8 +78,11 @@ def eligible_direct_draft(payment):
 def verify_current_payment(payment):
     """Re-fetch source evidence before approval; fail closed on any change."""
     from .stripe_sales_preview import preview_charge
-    result=preview_charge(payment.charge_id)
-    fields=fields_for(result)
+    try:
+        result=preview_charge(payment.charge_id)
+        fields=fields_for(result)
+    except (KeyError,TypeError,ValueError,OverflowError,OSError) as exc:
+        raise StripeReadError("Invalid current Stripe evidence.") from exc
     if any(getattr(payment,k)!=v for k,v in fields.items() if k!="payout_id"):
         raise StripeReadError("Stripe source changed; review the payment before approval.")
     if not eligible_direct_draft(payment):
