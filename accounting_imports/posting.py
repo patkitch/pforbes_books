@@ -192,7 +192,11 @@ def sale_plan(kind,pk,cfg,locked=False):
         data=p.review_data
         if api:
             from .stripe_review import SaleForm
-            form=SaleForm({**data,"confirm":True},payment=p)
+            # Older approved receipts may have created the customer after draft review.
+            selected=data.get("customer")
+            if selected and selected!=r.customer_id: fail("Receipt customer differs from approved sale.")
+            if r.customer_id and (not data.get("customer_email") or r.customer.email.casefold()!=data["customer_email"].casefold()): fail("Receipt customer email differs from approved sale.")
+            form=SaleForm({**data,"customer":r.customer_id,"confirm":True},payment=p)
             if not form.is_valid(): fail("Approved receipt allocation no longer valid.")
             if r.date.isoformat()!=data.get("sale_date") or r.date!=p.created_utc.astimezone(ZoneInfo("America/Chicago")).date(): fail("Receipt date differs from source.")
             items=list(r.items.all())
