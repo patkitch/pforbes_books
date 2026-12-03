@@ -26,7 +26,7 @@ class CardPaymentReviewTests(TestCase):
 
     def values(self, **overrides):
         data = {"classification": "card_payment", "payment_card": self.card.pk,
-                "payment_funding": "personal", "payment_equity": self.equity.pk,
+                "payment_funding": "business", "personal_draw_account": self.draw.pk,
                 "payment_business": "150.00", "memo": "Test payment"}
         data.update(overrides)
         return data
@@ -37,14 +37,14 @@ class CardPaymentReviewTests(TestCase):
         self.assertTrue(response.context["form"].errors)
         self.assertFalse(JournalEntry.objects.exists())
 
-    def test_personal_funding_partial_payment_and_reload(self):
+    def test_business_funding_partial_payment_and_reload(self):
         self.assertEqual(self.client.post(self.url, self.values()).status_code, 302)
         self.row.refresh_from_db()
         self.assertEqual(self.row.status, ImportRow.REVIEWED)
         self.assertEqual(self.row.amount, Decimal("-889.58"))
         self.assertEqual(self.row.review_data["payment_business"], "150.00")
         self.assertEqual(self.row.review_data["payment_remainder"], "739.58")
-        self.assertEqual(self.row.review_data["payment_equity"], self.equity.pk)
+        self.assertEqual(self.row.review_data["personal_draw_account"], self.draw.pk)
         self.assertEqual(self.client.get(self.url).context["form"].initial["payment_card"], self.card.pk)
         self.assertFalse(JournalEntry.objects.exists())
 
@@ -69,8 +69,8 @@ class CardPaymentReviewTests(TestCase):
 
     def test_funding_requirements(self):
         self.reject(payment_funding="")
-        self.reject(payment_equity="")
-        self.reject(payment_funding="business")
+        self.reject(personal_draw_account="")
+        self.reject(payment_funding="personal")
 
     def test_expense_category_rejected(self):
         self.reject(category=self.expense.pk)
