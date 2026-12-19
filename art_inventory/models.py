@@ -56,7 +56,7 @@ class Original(models.Model):
 
 class PrintOption(models.Model):
     PRINT_TYPES=[
-        ("matted_8x10_4x6","8 × 10 white mat (4 × 6 print)"),
+        ("matted_8x10_4x6","8 × 10 white mat (5 × 7 print)"),
         ("matted_11x14_8x10","11 × 14 white mat (8 × 10 print)"),
         ("print_only_11x14","11 × 14 print only (no mat)"),
     ]
