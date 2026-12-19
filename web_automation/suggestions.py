@@ -13,7 +13,7 @@ def generate_product_suggestions(intake: Dict) -> Dict[str, List[str]]:
 
     Supports three print options:
     - 11x14 white mat (8x10 print)
-    - 8x10 white mat (4x6 print)
+    - 8x10 white mat (5x7 print)
     - 11x14 Print Only (no mat)
     """
 
