@@ -43,14 +43,14 @@ STANDARD_PRINT_ATTRIBUTE_SLUG = "pa_print-option"  # Woo will usually slugify "S
 STANDARD_PRINT_TITLE_SUFFIX = " – Open Edition Giclée Fine Art Print by P. Forbes"
 STANDARD_PRINT_VARIATIONS = [
     "11x14 white mat (8x10 print)",
-    "8x10 white mat (4x6 print)",
+    "8x10 white mat (5x7 print)",
     "11x14 Print Only (no mat)",
 
 ]
 
 STANDARD_PRINT_PRICING = {
     "11x14 white mat (8x10 print)": "45.00",
-    "8x10 white mat (4x6 print)": "25.00",
+    "8x10 white mat (5x7 print)": "25.00",
     "11x14 Print Only (no mat)": "45.00",
 }
 
@@ -232,7 +232,7 @@ def build_variable_product_payload(
     # Match each print option to its unique SKU suffix.
     sku_suffixes = {
         "11x14 white mat (8x10 print)": "11x14-MAT",
-        "8x10 white mat (4x6 print)": "8x10-MAT",
+        "8x10 white mat (5x7 print)": "8x10-MAT",
         "11x14 Print Only (no mat)": "11x14-NOMAT",
     }
 
