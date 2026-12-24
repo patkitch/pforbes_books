@@ -1,0 +1,53 @@
+<style>
+#quick-contact-dialog{width:min(760px,92vw);max-height:86vh;border:1px solid #aebbc5;border-radius:10px;padding:0;box-sizing:border-box;overflow:auto;background:white;color:#263442}
+#quick-contact-dialog::backdrop{background:#26344255}
+#quick-contact-dialog .qc-header,#quick-contact-dialog .qc-footer{position:sticky;background:white;z-index:2;padding:12px 20px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #dce5ec}
+#quick-contact-dialog .qc-header{top:0;justify-content:space-between}#quick-contact-dialog .qc-header h2{margin:0}
+#quick-contact-dialog .qc-footer{bottom:0;border-top:1px solid #dce5ec;border-bottom:0}
+#quick-contact-dialog .qc-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;padding:16px 20px}
+#quick-contact-dialog .qc-wide{grid-column:1/-1}#quick-contact-dialog label{display:block;margin:0 0 3px;font-size:13px;font-weight:600}
+#quick-contact-dialog input:not([type=checkbox]),#quick-contact-dialog select,#quick-contact-dialog textarea{display:block;width:100%;max-width:100%;box-sizing:border-box;padding:7px;font:inherit}
+#quick-contact-dialog small{display:block;font-size:12px;color:#647386}#quick-contact-dialog .errorlist{color:#a12424;padding-left:20px}
+#quick-contact-dialog button{background:#19516d;color:white;border:1px solid #19516d;border-radius:5px;padding:8px 12px}
+#quick-contact-dialog button[data-contact-cancel]{background:white;color:#19516d}
+@media(max-width:550px){#quick-contact-dialog .qc-fields{grid-template-columns:1fr}}
+</style><dialog id="quick-contact-dialog"><div id="quick-contact-content"></div></dialog>
+<script>
+(function(){
+ const dialog=document.getElementById("quick-contact-dialog"), content=document.getElementById("quick-contact-content");
+ let target=null,url="",kind="", opener=null;
+ function showError(message){const p=document.createElement("p");p.setAttribute("role","alert");p.textContent=message;content.prepend(p);}
+ document.addEventListener("click",async function(e){
+   const button=e.target.closest("[data-quick-contact]");
+   if(!button)return;
+   e.preventDefault();
+   opener=button;target=document.querySelector(button.dataset.contactTarget);url=button.dataset.quickContact;kind=button.dataset.contactKind;
+   if(!target)return;
+   content.textContent="Loading contact form…";dialog.showModal();
+   try{const res=await fetch(url,{credentials:"same-origin"});if(!res.ok||res.redirected)throw Error();content.innerHTML=await res.text();}
+   catch{content.textContent="Contact form unavailable. Close this dialog and try again.";}
+ });
+ content.addEventListener("click",e=>{if(e.target.closest("[data-contact-cancel]"))dialog.close();});
+ content.addEventListener("submit",async function(e){
+   const form=e.target.closest("[data-contact-form]");if(!form)return;e.preventDefault();
+   const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
+   try{
+     const res=await fetch(url,{method:"POST",body:new FormData(form),credentials:"same-origin"});
+     if(res.status===422){content.innerHTML=await res.text();return;}
+     if(!res.ok||res.redirected)throw Error();
+     const data=await res.json();
+     // Update every relevant dropdown without replacing any other transaction input.
+     const selects=kind==="vendor"?document.querySelectorAll('select[name="vendor"]'): [target];
+     for(const s of selects){if(!Array.from(s.options).some(o=>o.value===String(data.id)))s.add(new Option(data.name,String(data.id)));}
+     target.value=String(data.id);
+     if(kind==="customer"){
+       for(const [field,value] of Object.entries({customer_name:data.name,customer_email:data.email,billing_address1:data.billing_address1,billing_city:data.billing_city,billing_state:data.billing_state,billing_postal_code:data.billing_postal_code,billing_country:data.billing_country})){
+         const input=document.getElementById("id_"+field);if(input&&value&&!input.value)input.value=value;
+       }
+     }
+     target.dispatchEvent(new Event("change",{bubbles:true}));dialog.close();
+   }catch{showError("Contact could not be saved. Check the form and try again.");submit.disabled=false;}
+ });
+ dialog.addEventListener("close",()=>{content.textContent="";if(opener)opener.focus();});
+})();
+</script>

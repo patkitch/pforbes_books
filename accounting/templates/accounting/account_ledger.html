@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ account.number }} — General Ledger | P. Forbes Art</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f6f7f9;color:#263442}main{max-width:1100px;margin:32px auto;padding:0 18px}
+a{color:#19516d}header{margin-bottom:24px}h1{margin-bottom:5px}.muted{color:#59687a}
+.summary{display:flex;gap:28px;flex-wrap:wrap;background:white;padding:16px;border:1px solid #dfe6ed;border-radius:8px;margin:22px 0}
+.summary strong{display:block;font-size:1.25rem}table{width:100%;border-collapse:collapse;background:white}th,td{padding:12px;border-bottom:1px solid #e3e9ef;text-align:left}th{background:#eaf0f4}
+.money{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.wrap{overflow:auto;border:1px solid #dfe6ed;border-radius:8px}
+form{display:flex;gap:14px;align-items:end;flex-wrap:wrap;background:white;border:1px solid #dee5ec;padding:16px;border-radius:8px}form p{margin:0}form label{display:block;font-weight:600;margin-bottom:4px}input,select{padding:8px;border:1px solid #acbac6;border-radius:6px}button{padding:10px 16px;background:#19516d;color:white;border:0;border-radius:6px}</style></head><body>{% include "accounting/_shell.html" %}<div class="accounting-main"><main>
+<header><p><a href="{% url 'accounting:chart_of_accounts' %}">← Chart of Accounts</a> · <a href="{% url 'accounting:transaction_list' %}">Transactions</a></p>
+<h1>{{ account.number }} — {{ account.name }}</h1>
+<p class="muted">{{ account.get_account_type_display }} · Posted transactions only · Direct account entries (subaccounts shown separately)</p></header>
+<form method="get" style="margin:16px 0">{{ form.as_p }}<button>Apply dates</button></form>{% if start %}<div class="summary"><div>Opening balance<strong>${{ opening|floatformat:2 }}</strong></div><div>Total debits<strong>${{ total_debits|floatformat:2 }}</strong></div>
+<div>Total credits<strong>${{ total_credits|floatformat:2 }}</strong></div>
+<div>Account balance ({{ normal_side }} normal)<strong>${{ balance|floatformat:2 }}</strong></div></div>
+<div class="wrap"><table><thead><tr><th>Date</th><th>Payee</th><th>Description</th><th class="money">Debit</th><th class="money">Credit</th><th class="money">Running balance</th></tr></thead>
+<tbody>{% for row in rows %}<tr>
+<td>{{ row.line.entry.date|date:"M j, Y" }}</td>
+<td>{{ row.line.entry.payee }}</td>
+<td><a href="{% url 'accounting:transaction_list' %}?journal={{ row.line.entry_id }}">#{{ row.line.entry_id }} — {{ row.line.entry.description }}</a>{% if row.line.memo %}<div class="muted">{{ row.line.memo }}</div>{% endif %}</td>
+<td class="money">${{ row.line.debit|floatformat:2 }}</td>
+<td class="money">${{ row.line.credit|floatformat:2 }}</td>
+<td class="money">${{ row.balance|floatformat:2 }}</td></tr>
+{% empty %}<tr><td colspan="6">No posted transactions in this account yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">Balance sheet accounts carry earlier posted balances; income and expense accounts show selected-period activity. Draft entries are excluded. A negative running balance means the account is opposite its normal balance side.</p>
+{% endif %}</main></div></body></html>
